@@ -501,4 +501,26 @@ function T.test_data_has_no_atlasloot_chances()
     assert(ns.Instances[1581][1] == "The Deadmines" and #ns.Instances[1581][2] >= 5)
 end
 
+-- OneForAll data (tools/addon-data.mjs): a quest reward without a level requirement gets its quest's min level, not ilvl - 5
+function T.test_quest_reward_gets_quest_level_from_oneforall()
+    local ns = setup({ level = 14 })
+    local rec = ns.Level.DB("shaman")[2041] -- Tunic of Westfall (ilvl 24, no requirement): The Defias Brotherhood, min 14, level 22
+    assert(rec and rec.lvl == 14 and not rec.est, rec and rec.lvl)
+    assert(rec.src == "Quest: The Defias Brotherhood (lvl 22)", rec.src)
+    local f = assert(io.open(Mock.addon_dir .. "/Data.lua", "rb")); local s = f:read("*a"); f:close()
+    assert(s:find("Data derived from OneForAll by Smoergi (GPL-3.0-or-later), modified", 1, true))
+    local staff = ns.Level.DB("shaman")[3738] -- Brewing Rod: no quest known, "~20" in Data.lua (an estimate)
+    assert(staff and staff.est and staff.lvl == 20, staff and staff.lvl)
+end
+
+-- the tracker lists bosses in OneForAll's encounter order, not by item level
+function T.test_tracker_boss_order_follows_encounter_order()
+    local ns = setup()
+    local names = {}
+    for i, b in ipairs(ns.Tracker.Bosses(1581)) do names[i] = b.name end
+    assert(table.concat(names, ",", 1, 8) == "Rhahk'Zor,Miner Johnson,Sneed's Shredder,Sneed,Gilnid,Mr. Smite,Captain Greenskin,Edwin VanCleef",
+        table.concat(names, ","))
+    assert(ns.Instances[16919][2][1][2] == "Faldrim Anvilmar" and ns.Instances[16919][2][4][2] == "Durgen Dirgehammer")
+end
+
 return T

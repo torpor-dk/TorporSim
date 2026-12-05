@@ -106,9 +106,9 @@ function LV.DB(cls)
     if db and dbCls == cls then return db end
     db, dbCls, known = {}, cls, {}
     for _, line in ipairs(ns.ItemData or {}) do
-        local id, slot, lvl, kind, classes, stats, src, set = line:match("^(%d+);([^;]*);(%d+);([^;]*);([^;]*);([^;]*);([^;]*);?(%d*)$")
-        if id then
-            local rec = { id = tonumber(id), slot = slot, lvl = tonumber(lvl), kind = kind, classes = classes, src = src, set = tonumber(set) }
+        local id, slot, est, lvl, kind, classes, stats, src, set = line:match("^(%d+);([^;]*);(~?)(%d+);([^;]*);([^;]*);([^;]*);([^;]*);?(%d*)$")
+        if id then -- "~lvl": an estimate (ilvl - 5), the item has no real level requirement and no known quest
+            local rec = { id = tonumber(id), slot = slot, lvl = tonumber(lvl), est = est == "~" or nil, kind = kind, classes = classes, src = src, set = tonumber(set) }
             known[rec.id] = true
             if INV[slot] and legal(rec, cls) then rec.stats = parseStats(stats); db[rec.id] = rec end
         end
@@ -288,9 +288,9 @@ local function owned()
         local src = it.loc == "bank" and L["In your bank"] or L["In your bags"]
         local c
         if rec then
-            c = { id = rec.id, slot = rec.slot, lvl = rec.lvl, kind = rec.kind, classes = rec.classes, src = src, stats = statsOf(link, rec), loc = it.loc }
+            c = { id = rec.id, slot = rec.slot, lvl = rec.lvl, est = rec.est, kind = rec.kind, classes = rec.classes, src = src, stats = statsOf(link, rec), loc = it.loc }
             local _, _, _, _, minLvl = itemInfo(it.id)
-            if tonumber(minLvl) then c.lvl = tonumber(minLvl) end -- the real requirement, not the table's guess
+            if tonumber(minLvl) then c.lvl, c.est = tonumber(minLvl), nil end -- the real requirement, not the table's guess
         else -- not in the table (white items): slot and level from the client, class rules unknown
             local _, _, _, _, minLvl, _, _, _, loc = itemInfo(it.id)
             local slot = EQUIPLOC[loc or ""]
@@ -429,7 +429,7 @@ function LV.TooltipLines(id)
     local g, pct, inv = LV.GainOf(c)
     if not g or g <= 0.05 then return nil end
     local l1
-    if rec.lvl > level then l1 = string.format(L["TorporSim: Upgrade at level %d: %s for %s"], rec.lvl, gainText(g, pct), slotName(inv))
+    if rec.lvl > level then l1 = string.format(L["TorporSim: Upgrade at level %s: %s for %s"], (rec.est and "~" or "") .. rec.lvl, gainText(g, pct), slotName(inv))
     else l1 = string.format(L["TorporSim: Upgrade %s for %s"], gainText(g, pct), slotName(inv)) end
     local own = ns.OwnedItems and ns.OwnedItems()[id]
     local src = own and L["In your bags"] or (rec.src ~= "" and rec.src) or nil
@@ -546,7 +546,7 @@ local function rowData(it)
     if it.kind == "soon" then
         local s = r.soon
         return { tag = r.slotName, tagColor = GREY, left = r.equippedId, leftText = "-", right = s.id, rightStar = inPlanSet(s.id),
-            gain = valueText(s.gain, s.pct), gainColor = GREEN, sub = string.format(L["level %d"], s.lvl) .. " · " .. candSub(s) }
+            gain = valueText(s.gain, s.pct), gainColor = GREEN, sub = string.format(L["level %s"], (s.est and "~" or "") .. s.lvl) .. " · " .. candSub(s) }
     end
     local d = { tag = r.slotName, tagColor = r.best and GREEN or GREY, left = r.equippedId, leftText = "-", leftStar = r.equippedId and inPlanSet(r.equippedId) }
     if r.best then
