@@ -1,0 +1,24 @@
+## Interface: 16001
+## Title: TorporSim
+## Notes: Gear Planner, BiS lists, dungeon tracker and exports for wowsim.torpor.dk; gear upgrades for your level
+## Author: TorporSim
+## Version: 4.0.0
+## X-License: GPL-3.0-or-later
+## SavedVariables: TorporSimDB
+## SavedVariablesPerCharacter: TorporSimCharDB
+
+Json.lua
+Export.lua
+Track.lua
+Import.lua
+Wanted.lua
+UI.lua
+Panels.lua
+Overlay.lua
+Data.lua
+Level.lua
+Raid.lua
+BiS.lua
+Tracker.lua
+Chars.lua
+Talents.lua
