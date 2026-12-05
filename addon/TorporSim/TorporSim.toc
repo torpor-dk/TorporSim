@@ -2,7 +2,7 @@
 ## Title: TorporSim
 ## Notes: Gear Planner, BiS lists, dungeon tracker and exports for wowsim.torpor.dk; gear upgrades for your level
 ## Author: TorporSim
-## Version: 4.1.0
+## Version: 4.1.1
 ## X-License: GPL-3.0-or-later
 ## SavedVariables: TorporSimDB
 ## SavedVariablesPerCharacter: TorporSimCharDB

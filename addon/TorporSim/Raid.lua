@@ -11,10 +11,12 @@ ns.Raid = R
 
 local DELAY, TIMEOUT = 1.5, 4 -- seconds between inspects; seconds to wait for INSPECT_READY
 
+local Guard = ns.Guard or function(_, f) return f end
+local NS = ns.NoSecret or function(v) return v end -- secret values read as absent
 local function pc(f, ...)
     if type(f) ~= "function" then return nil end
     local ok, a, b, c, d = pcall(f, ...)
-    if ok then return a, b, c, d end
+    if ok then return NS(a), NS(b), NS(c), NS(d) end
 end
 local function after(sec, fn)
     local T = _G.C_Timer
@@ -153,5 +155,5 @@ end
 if _G.CreateFrame then
     local f = _G.CreateFrame("Frame")
     f:RegisterEvent("INSPECT_READY")
-    f:SetScript("OnEvent", function(_, _, guid) R.OnInspectReady(guid) end)
+    f:SetScript("OnEvent", Guard("Raid.OnEvent", function(_, _, guid) R.OnInspectReady(NS(guid)) end))
 end

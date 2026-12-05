@@ -14,7 +14,9 @@ ns.Tracker = TR
 local RESUME, FEED, PER_BOSS, LINES = 3600, 5, 3, 22
 local INNER = { "ENCOUNTER_END", "BOSS_KILL", "CHAT_MSG_COMBAT_HOSTILE_DEATH", "CHAT_MSG_LOOT" }
 
-local function pc(f, ...) if type(f) ~= "function" then return nil end local ok, a, b, c, d, e, g, h, i = pcall(f, ...); if ok then return a, b, c, d, e, g, h, i end end
+local Guard = ns.Guard or function(_, f) return f end
+local NS = ns.NoSecret or function(v) return v end -- secret values read as absent
+local function pc(f, ...) if type(f) ~= "function" then return nil end local ok, a, b, c, d, e, g, h, i = pcall(f, ...); if ok then return NS(a), NS(b), NS(c), NS(d), NS(e), NS(g), NS(h), NS(i) end end
 local function now() return pc(_G.time) or 0 end
 local function idOf(s) return type(s) == "string" and tonumber(s:match("item:(%d+)")) or nil end
 local function char()
@@ -324,6 +326,6 @@ end
 if _G.CreateFrame then
     ev = _G.CreateFrame("Frame")
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED" }) do ev:RegisterEvent(e) end
-    ev:SetScript("OnEvent", function(_, e, ...) TR.OnEvent(e, ...) end)
+    ev:SetScript("OnEvent", Guard("Tracker.OnEvent", function(_, e, a1, a2, a3, a4, a5) TR.OnEvent(e, NS(a1), NS(a2), NS(a3), NS(a4), NS(a5)) end))
 end
 if ns.On then for _, e in ipairs({ "PLAN", "OWNED", "GEAR" }) do ns.On(e, TR.Refresh) end end

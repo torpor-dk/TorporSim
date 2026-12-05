@@ -23,8 +23,9 @@ function GetCursorPosition() return 0, 0 end
 SlashCmdList = {}
 -- fake T11 producer; real one when SUPERLITE_REAL=1 (loaded from addon/TorporSim)
 TorporSim = {}
+loadfile(here .. "/TorporSim/Json.lua")("TorporSim", TorporSim) -- Safe/Guard live here
 if os.getenv("SUPERLITE_REAL") == "1" then
-  for _, f in ipairs{"Json", "Export"} do dofile(here .. "/TorporSim/" .. f .. ".lua") end
+  loadfile(here .. "/TorporSim/Export.lua")("TorporSim", TorporSim)
 else
   last = nil
   function TorporSim.BuildExport(o) last = o; return "EXPORT" end
@@ -32,6 +33,7 @@ end
 dofile(here .. "/TorporSim/Track.lua")
 dofile(here .. "/TorporSim/UI.lua")
 local T = TorporSim.Track
+TorporSimDB = nil -- other test files leave theirs behind
 local function fight(dur, from, oomAt)
   TorporSimDB = TorporSimDB or {}
   power = from; T.OnEvent("PLAYER_REGEN_DISABLED")

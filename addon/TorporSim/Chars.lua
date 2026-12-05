@@ -10,7 +10,9 @@ local C = {}
 ns.Chars = C
 
 local SLOTS = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 12, 13, 14, 16, 17, 18 }
-local function pc(f, ...) if type(f) ~= "function" then return nil end local ok, a, b, c, d, e = pcall(f, ...); if ok then return a, b, c, d, e end end
+local Guard = ns.Guard or function(_, f) return f end
+local NS = ns.NoSecret or function(v) return v end -- secret values read as absent
+local function pc(f, ...) if type(f) ~= "function" then return nil end local ok, a, b, c, d, e = pcall(f, ...); if ok then return NS(a), NS(b), NS(c), NS(d), NS(e) end end
 local function key() return (pc(_G.UnitName, "player") or "?") .. "-" .. (pc(_G.GetRealmName) or "?") end
 local function db()
     _G.TorporSimDB = _G.TorporSimDB or {}
@@ -112,14 +114,14 @@ end
 if _G.CreateFrame then
     local f, due = _G.CreateFrame("Frame"), false
     for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED", "CHARACTER_POINTS_CHANGED", "PLAYER_LOGOUT" }) do f:RegisterEvent(e) end
-    f:SetScript("OnEvent", function(_, e)
+    f:SetScript("OnEvent", Guard("Chars.OnEvent", function(_, e)
         if e == "PLAYER_LOGOUT" then return C.Save() end
         local T2 = _G.C_Timer
         if not (T2 and T2.After) then return C.Save() end
         if due then return end
         due = true
         T2.After(3, function() due = false; C.Save() end)
-    end)
+    end))
 end
 local U = ns.UI
 if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("chars", L["Characters"], build, C.TabRefresh) end

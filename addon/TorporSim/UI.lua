@@ -476,6 +476,8 @@ local tplState = {}  -- template -> "ok"/"missing"; probed once, so /tsim probe 
 function UI.Probe()
   local t = {}
   for _, n in ipairs(APIS) do t[#t + 1] = n .. ": " .. type(_G[n]) end
+  for name, err in pairs(ns.errors or {}) do t[#t + 1] = "handler disabled after error: " .. name .. ": " .. err end
+  t[#t + 1] = "issecretvalue: " .. type(_G.issecretvalue)
   for _, x in ipairs(TEMPLATES) do t[#t + 1] = x[2] .. ": " .. (function()
     tplState[x[2]] = tplState[x[2]] or (pcall(CreateFrame, x[1], nil, UIParent, x[2]) and "ok" or "missing")
     return tplState[x[2]]
@@ -554,14 +556,14 @@ function UI.MinimapButton()
     b:ClearAllPoints(); b:SetPoint("CENTER", Minimap, "CENTER", 80 * math.cos(a), 80 * math.sin(a))
   end
   b:SetScript("OnDragStart", function(self)
-    self:SetScript("OnUpdate", function()
+    self:SetScript("OnUpdate", ns.Guard("UI.MinimapDrag", function()
       local mx, my = Minimap:GetCenter()
       local cx, cy = GetCursorPosition()
       local s = UIParent:GetEffectiveScale()
       TorporSimDB = TorporSimDB or {}
       TorporSimDB.minimapAngle = math.deg(math.atan2(cy / s - my, cx / s - mx))
       place()
-    end)
+    end, function() self:SetScript("OnUpdate", nil) end))
   end)
   b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
   b:SetScript("OnClick", function(_, btn) if btn == "RightButton" then UI.Open("io") else UI.Toggle() end end)
@@ -581,7 +583,7 @@ if CreateFrame then
   local ev = CreateFrame("Frame")
   ev:RegisterEvent("PLAYER_LOGIN")
   ev:RegisterEvent("PLAYER_REGEN_ENABLED")
-  ev:SetScript("OnEvent", function(_, e)
+  ev:SetScript("OnEvent", ns.Guard("UI.OnEvent", function(_, e)
     if e == "PLAYER_REGEN_ENABLED" then
       local fn, key = UI.afterCombat, UI.pendingTab
       UI.afterCombat, UI.pendingTab = nil, nil
@@ -591,7 +593,7 @@ if CreateFrame then
     end
     TorporSimDB = TorporSimDB or {}
     if Minimap then UI.MinimapButton() end
-  end)
+  end))
 end
 if ns.On then
   ns.On("PLAN", function() UI.Refresh() end)

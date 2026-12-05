@@ -45,6 +45,7 @@ function B.Progress(list)
     local eq = {}
     for slot = 1, 18 do
         local ok, l = pcall(_G.GetInventoryItemLink or function() end, "player", slot)
+        l = ns.NoSecret and ns.NoSecret(l) or l
         local id = ok and type(l) == "string" and tonumber(l:match("item:(%d+)"))
         if id then eq[id] = true end
     end

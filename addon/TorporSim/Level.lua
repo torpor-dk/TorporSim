@@ -54,10 +54,12 @@ local SLOTNAME = { [1] = "Head", [2] = "Neck", [3] = "Shoulder", [15] = "Back", 
     [6] = "Waist", [7] = "Legs", [8] = "Feet", [11] = "Ring 1", [12] = "Ring 2", [13] = "Trinket 1", [14] = "Trinket 2",
     [16] = "Main Hand", [17] = "Off Hand", [18] = "Ranged" }
 
+local Guard = ns.Guard or function(_, f) return f end
+local NS = ns.NoSecret or function(v) return v end -- secret values read as absent
 local function pc(f, ...)
     if type(f) ~= "function" then return nil end
     local ok, a, b, c, d, e, g, h, i, j = pcall(f, ...)
-    if ok then return a, b, c, d, e, g, h, i, j end
+    if ok then return NS(a), NS(b), NS(c), NS(d), NS(e), NS(g), NS(h), NS(i), NS(j) end
 end
 local function idOf(link) return type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil end
 local function suffixOf(link)
@@ -592,10 +594,10 @@ if _G.CreateFrame then
     local bankOpen, scanDue = false, false
     for _, e in ipairs({ "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP",
         "CHARACTER_POINTS_CHANGED" }) do f:RegisterEvent(e) end
-    f:SetScript("OnEvent", function(_, ev, arg1)
+    f:SetScript("OnEvent", Guard("Level.OnEvent", function(_, ev, arg1)
         if ev == "BANKFRAME_OPENED" then bankOpen = true; LV.ScanBank(); invalidate()
         elseif ev == "BANKFRAME_CLOSED" then bankOpen = false
-        elseif ev == "PLAYER_LEVEL_UP" then levelOverride = tonumber(arg1); invalidate()
+        elseif ev == "PLAYER_LEVEL_UP" then levelOverride = tonumber(NS(arg1)); invalidate()
             if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
         elseif ev == "CHARACTER_POINTS_CHANGED" then invalidate() -- talents pick the default weights
         elseif bankOpen then -- a burst of bag events scans the bank once
@@ -603,7 +605,7 @@ if _G.CreateFrame then
             if not (T and T.After) then LV.ScanBank(); invalidate()
             elseif not scanDue then scanDue = true; T.After(0.5, function() scanDue = false; LV.ScanBank(); invalidate() end) end
         end
-    end)
+    end))
 end
 local U = ns.UI
 if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("level", L["Gear Planner"], buildTab, LV.TabRefresh) end

@@ -55,9 +55,19 @@ local GEAR = {
     [16] = "|cff0070dd|Hitem:23456:2564:0:0:0:0:-12:0:60|h[Axe]|h|r",
 }
 
+-- Secret value sentinel (Midnight-style): compare/arith/concat raise, issecretvalue() is true. UnitPower/UnitPowerMax return it
+-- while M.combat is set.
+local function boom(what) return function() error("attempt to " .. what .. " a secret number value (mock)", 2) end end
+M.SECRET = setmetatable({}, { __lt = boom("compare"), __le = boom("compare"), __add = boom("perform arithmetic on"),
+    __sub = boom("perform arithmetic on"), __mul = boom("perform arithmetic on"), __div = boom("perform arithmetic on"),
+    __unm = boom("perform arithmetic on"), __concat = boom("concatenate"), __eq = boom("compare"), __tostring = boom("convert") })
+M.combat = false
+
 function M.reset(over)
     over = over or {}
     local g = _G
+    M.combat = false
+    g.issecretvalue = function(v) return rawequal(v, M.SECRET) end
     g.TorporSimDB, g.FuryveinJackpotDB, g.TorporSim = nil, nil, nil
     g.UnitFullName = function() return over.name or "Torpor", over.realm or "Realm" end
     g.UnitName = function() return over.name or "Torpor" end
@@ -74,7 +84,8 @@ function M.reset(over)
     g.GetSpellHitModifier = function() return 1 end
     g.GetCritChance = function() return 22.5 end
     g.GetSpellCritChance = function() return 8.25 end
-    g.UnitPowerMax = function() return 5515 end
+    g.UnitPower = function() if M.combat then return M.SECRET end return 3000 end
+    g.UnitPowerMax = function() if M.combat then return M.SECRET end return 5515 end
     g.UnitDamage = function() return 300, 420, 0, 0, 0, 1, 1 end
     g.UnitAttackSpeed = function() return 3.6, 0 end
     g.C_ClassTalents = { GetActiveConfigID = function() return 1 end }

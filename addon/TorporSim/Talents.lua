@@ -9,7 +9,9 @@ local L = ns.L
 local TL = {}
 ns.Talents = TL
 
-local function pc(f, ...) if type(f) ~= "function" then return nil end local ok, a, b, c, d, e, g = pcall(f, ...); if ok then return a, b, c, d, e, g end end
+local Guard = ns.Guard or function(_, f) return f end
+local NS = ns.NoSecret or function(v) return v end -- secret values read as absent
+local function pc(f, ...) if type(f) ~= "function" then return nil end local ok, a, b, c, d, e, g = pcall(f, ...); if ok then return NS(a), NS(b), NS(c), NS(d), NS(e), NS(g) end end
 local function char()
     if type(_G.TorporSimCharDB) ~= "table" then _G.TorporSimCharDB = {} end
     return _G.TorporSimCharDB
@@ -135,7 +137,7 @@ end
 if _G.CreateFrame then
     local f = _G.CreateFrame("Frame")
     f:RegisterEvent("CHARACTER_POINTS_CHANGED")
-    f:SetScript("OnEvent", function() if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end end)
+    f:SetScript("OnEvent", Guard("Talents.OnEvent", function() if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end end))
 end
 local U = ns.UI
 if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("talents", L["Talents"], build, TL.TabRefresh) end

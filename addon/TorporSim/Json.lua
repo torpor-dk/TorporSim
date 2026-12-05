@@ -6,6 +6,26 @@ local _, ns = ...
 ns = ns or {}
 _G.TorporSim = ns
 
+-- Secret values (Midnight-style: UnitPower & co in combat, tainted code): compare/arith/concat on them raises, so every game
+-- number goes through ns.Safe (nil when secret), other values through ns.NoSecret.
+function ns.IsSecret(v) local f = _G.issecretvalue; return f ~= nil and f(v) == true end
+function ns.NoSecret(v) if ns.IsSecret(v) then return nil end return v end
+function ns.Safe(v) if ns.IsSecret(v) then return nil end return tonumber(v) end
+-- pcall-once guard for OnEvent/OnUpdate bodies: the first error disables the handler (`off` runs once, e.g. to clear an
+-- OnUpdate) and is kept in ns.errors[name] for /tsim probe, so one bug can never spam thousands of errors.
+ns.errors = ns.errors or {}
+function ns.Guard(name, fn, off)
+  local dead
+  return function(...)
+    if dead then return end
+    local ok, err = pcall(fn, ...)
+    if not ok then
+      dead = true; ns.errors[name] = tostring(err)
+      if off then pcall(off) end
+    end
+  end
+end
+
 local Json = {}
 ns.Json = Json
 

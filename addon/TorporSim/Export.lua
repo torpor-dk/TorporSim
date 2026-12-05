@@ -23,7 +23,7 @@ local MAX_LOG = 20
 local function try(f, ...)
     if type(f) ~= "function" then return nil end
     local ok, a, b, c, d, e = pcall(f, ...) -- 5 values: GetTalentInfo returns the rank 5th
-    if ok then return a, b, c, d, e end
+    if ok then return ns.NoSecret(a), ns.NoSecret(b), ns.NoSecret(c), ns.NoSecret(d), ns.NoSecret(e) end -- secret values read as absent
     return nil
 end
 
@@ -191,7 +191,7 @@ ns.CollectTalents = collect_talents
 function ns.InspectTalents() return safe(function() return talents_from_legacy(true) end, nil) or "" end
 
 -- Character sheet: flat numbers, each reader on its own so one missing API loses one field.
-local function num(f, ...) return tonumber((try(f, ...))) or 0 end
+local function num(f, ...) return ns.Safe((try(f, ...))) or 0 end
 
 local function collect_sheet()
     local s = {}
@@ -199,7 +199,7 @@ local function collect_sheet()
     for i, n in ipairs(names) do s[n] = num(UnitStat, "player", i) end
     s.sta = nil
     local base, pos, neg = try(UnitAttackPower, "player")
-    s.ap = (tonumber(base) or 0) + (tonumber(pos) or 0) + (tonumber(neg) or 0)
+    s.ap = (ns.Safe(base) or 0) + (ns.Safe(pos) or 0) + (ns.Safe(neg) or 0)
     s.sp = math.max(num(GetSpellBonusDamage, 3), num(GetSpellBonusDamage, 4)) -- fire, nature
     s.meleeHit = num(GetHitModifier)
     s.spellHit = num(GetSpellHitModifier)
@@ -207,12 +207,12 @@ local function collect_sheet()
     s.spellCrit = num(GetSpellCritChance, 4)
     s.mana = num(UnitPowerMax, "player", 0)
     local lo, hi = try(UnitDamage, "player")
-    s.mh = { min = tonumber(lo) or 0, max = tonumber(hi) or 0, speed = num(UnitAttackSpeed, "player") }
+    s.mh = { min = ns.Safe(lo) or 0, max = ns.Safe(hi) or 0, speed = num(UnitAttackSpeed, "player") }
     -- hunters, healers, casters of one school (docs/addon-strings.md): each field on its own reader, absent when the API is
     local rb, rp, rn = try(UnitRangedAttackPower, "player")
-    if rb then s.rap = (tonumber(rb) or 0) + (tonumber(rp) or 0) + (tonumber(rn) or 0) end
+    if rb then s.rap = (ns.Safe(rb) or 0) + (ns.Safe(rp) or 0) + (ns.Safe(rn) or 0) end
     local rspeed, rlo, rhi = try(UnitRangedDamage, "player")
-    if tonumber(rspeed) then s.ranged = { min = tonumber(rlo) or 0, max = tonumber(rhi) or 0, speed = tonumber(rspeed) } end
+    if ns.Safe(rspeed) then s.ranged = { min = ns.Safe(rlo) or 0, max = ns.Safe(rhi) or 0, speed = ns.Safe(rspeed) } end
     if type(GetRangedCritChance) == "function" then s.rangedCrit = num(GetRangedCritChance) end
     if type(GetSpellBonusHealing) == "function" then s.healing = num(GetSpellBonusHealing) end
     if type(GetSpellBonusDamage) == "function" then
@@ -232,7 +232,7 @@ function ns.GearMp5()
         for _, slot in ipairs(SLOT_ORDER) do
             local link = try(GetInventoryItemLink, "player", slot)
             local t = link and try(gs, link)
-            for k, v in pairs(type(t) == "table" and t or {}) do if MP5_KEYS[k] and tonumber(v) then total = total + v end end
+            for k, v in pairs(type(t) == "table" and t or {}) do local n = MP5_KEYS[k] and ns.Safe(v); if n then total = total + n end end
         end
         return total
     end
@@ -248,7 +248,7 @@ local function collect_auras()
     for i = 1, 40 do
         local ok, name, _, _, _, _, _, _, _, _, spellId = pcall(UnitBuff, "player", i)
         if not ok or not name then break end
-        if tonumber(spellId) then ids[#ids + 1] = tonumber(spellId) end
+        local sid = ns.Safe(spellId); if sid then ids[#ids + 1] = sid end
     end
     return ids
 end
@@ -261,8 +261,9 @@ local function collect_weapon_enchant()
     if type(GetWeaponEnchantInfo) ~= "function" then return nil end
     local ok, has, _, _, id = pcall(GetWeaponEnchantInfo)
     if not ok then return nil end
-    local out = { hasMainHandEnchant = has and true or false }
-    if tonumber(id) and tonumber(id) > 0 then out.mainHandEnchantID = tonumber(id) end
+    local out = { hasMainHandEnchant = ns.NoSecret(has) and true or false }
+    id = ns.Safe(id)
+    if id and id > 0 then out.mainHandEnchantID = id end
     return out
 end
 

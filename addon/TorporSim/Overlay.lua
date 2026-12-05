@@ -16,7 +16,9 @@ local COLORS = { green = { 0, 1, 0, 1 }, yellow = { 1, 0.82, 0, 1 }, red = { 1, 
 
 local function ui() local d = _G.TorporSimDB; return d and d.ui or {} end
 local function opt(k, default) local v = ui()[k]; if v == nil then return default end return v end
-local function pc(f, ...) local ok, a, b, c, d, e, g, h = pcall(f, ...); if ok then return a, b, c, d, e, g, h end end
+local Guard = ns.Guard or function(_, f) return f end
+local NS = ns.NoSecret or function(v) return v end -- secret values read as absent
+local function pc(f, ...) local ok, a, b, c, d, e, g, h = pcall(f, ...); if ok then return NS(a), NS(b), NS(c), NS(d), NS(e), NS(g), NS(h) end end
 local function idOf(link) return type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil end
 local function fmt(g) return string.format("%+.1f", g) end
 
@@ -261,7 +263,7 @@ end
 if _G.CreateFrame then
     local f = _G.CreateFrame("Frame")
     for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_DELAYED", "LOOT_OPENED", "LOOT_CLOSED" }) do f:RegisterEvent(e) end
-    f:SetScript("OnEvent", function(_, e) O.OnEvent(e) end)
+    f:SetScript("OnEvent", Guard("Overlay.OnEvent", function(_, e) O.OnEvent(e) end))
 end
 if ns.On then
     ns.On("PLAN", function() O.RefreshBadges(); panelRefresh() end)

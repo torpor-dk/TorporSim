@@ -20,7 +20,8 @@ end
 local function zname(id) return nm("zone", id) end
 local function nname(id) return nm("npc", id) end
 local function tname(id) return nm("token", id) end
-local function idOf(link) return type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil end
+local Guard = ns.Guard or function(_, f) return f end
+local function idOf(link) link = ns.NoSecret and ns.NoSecret(link) or link; return type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil end
 local function slotName(s) return L[SLOTS[tostring(s)] or tostring(s)] end
 ns.SlotName = slotName
 
@@ -386,7 +387,8 @@ if CreateFrame then
     f:RegisterEvent("PLAYER_LOGIN")
     f:RegisterEvent("BAG_UPDATE_DELAYED")
     f:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
-    f:SetScript("OnEvent", function(_, ev, arg1)
+    f:SetScript("OnEvent", Guard("Wanted.OnEvent", function(_, ev, arg1)
+        arg1 = ns.NoSecret and ns.NoSecret(arg1) or arg1
         if ev == "ADDON_LOADED" then
             if arg1 == "TorporSim" then ns.Migrate() end
         elseif ev == "PLAYER_LOGIN" then
@@ -399,5 +401,5 @@ if CreateFrame then
             if not (T and T.After) then ns.Fire("OWNED")
             elseif not fireDue then fireDue = true; T.After(0.5, function() fireDue = false; ns.Fire("OWNED") end) end
         end
-    end)
+    end))
 end

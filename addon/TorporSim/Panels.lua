@@ -641,7 +641,7 @@ end
 if _G.CreateFrame then
     ev = _G.CreateFrame("Frame")
     ev:RegisterEvent("PLAYER_ENTERING_WORLD"); ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
-    ev:SetScript("OnEvent", onEvent)
+    ev:SetScript("OnEvent", (ns.Guard or function(_, f) return f end)("Panels.OnEvent", onEvent))
 end
 
 local U = UIobj()
