@@ -54,6 +54,44 @@ local function parse_item_link(link)
 end
 
 ns.ParseItemLink = parse_item_link
+
+-- Forever characters have a first name and a surname ("Maltahl Furyvein": surname Furyvein, not a realm), and realms are types
+-- per region (PvE, PvP, RP-PvE, RP-PvP, Hardcore). /tsim probe shows what each name API returns on the client.
+-- "First Surname" -> "First", "Surname" (split on the first space; surname nil when there is none)
+function ns.SplitName(full)
+    if type(full) ~= "string" then return nil end
+    full = full:gsub("^ +", ""):gsub(" +$", "")
+    local i = full:find(" ", 1, true)
+    if i then return full:sub(1, i - 1), (full:sub(i + 1):gsub("^ +", "")) end
+    if full ~= "" then return full end
+end
+
+-- realm name -> "pve" | "pvp" | "rp-pve" | "rp-pvp" | "hardcore"; nil when the name names no type
+local REALM_TYPES = { { "hardcore", "hardcore" }, { "rppvp", "rp-pvp" }, { "roleplaypvp", "rp-pvp" }, { "rppve", "rp-pve" },
+    { "roleplay", "rp-pve" }, { "pvp", "pvp" }, { "pve", "pve" } }
+function ns.RealmType(name)
+    local s = type(name) == "string" and name:lower():gsub("[^a-z]", "") or ""
+    for _, t in ipairs(REALM_TYPES) do if s:find(t[1], 1, true) then return t[2] end end
+end
+
+local REGIONS = { "us", "kr", "eu", "tw", "cn" } -- GetCurrentRegion() ids
+function ns.Region()
+    local n = try(GetCurrentRegionName)
+    if type(n) == "string" and n ~= "" then return n:lower() end
+    return REGIONS[ns.Safe((try(GetCurrentRegion))) or 0]
+end
+
+-- -> {name (first), surname, realm (type slug, else the realm name as before), realmName (raw), region}
+function ns.Identity(unit)
+    unit = unit or "player"
+    local full, urealm = try(UnitName, unit)
+    if not full and unit == "player" then full = try(UnitFullName, "player") end
+    local first, surname = ns.SplitName(full)
+    local realmName = (type(urealm) == "string" and urealm ~= "" and urealm) or try(GetRealmName)
+    if not realmName and unit == "player" then realmName = select(2, try(UnitFullName, "player")) end
+    realmName = type(realmName) == "string" and realmName or ""
+    return { name = first or "", surname = surname, realm = ns.RealmType(realmName) or realmName, realmName = realmName, region = ns.Region() }
+end
 ns.SLOT_ORDER = SLOT_ORDER
 
 -- withSlot: add the inventory slot id (raid export)
@@ -300,7 +338,7 @@ end
 
 function ns.BuildExport(opts)
     opts = opts or {}
-    local name, realm = try(UnitFullName, "player")
+    local who = ns.Identity("player")
     local classToken = select(2, try(UnitClass, "player")) -- may be nil
     local _, raceToken = try(UnitRace, "player")
     if raceToken == "Scourge" then raceToken = "Undead" end
@@ -309,8 +347,7 @@ function ns.BuildExport(opts)
         exporter = "TorporSim",
         interface = tonumber(interface),
         locale = try(GetLocale),
-        name = name or try(UnitName, "player") or "",
-        realm = realm or try(GetRealmName) or "",
+        name = who.name, surname = who.surname, realm = who.realm, realmName = who.realmName, region = who.region,
         race = raceToken or "",
         class = (classToken or ""):lower(),
         level = tonumber(try(UnitLevel, "player")) or 0,
@@ -320,6 +357,7 @@ function ns.BuildExport(opts)
         activeAuras = safe(collect_auras, {}),
         weaponEnchant = safe(collect_weapon_enchant, nil),
         torpor = { manaLog = safe(collect_manalog, {}), furyvein = safe(collect_furyvein, nil) },
+        professions = safe(function() return ns.Professions and ns.Professions.Export() end, nil), -- Professions.lua
     }
     local list = safe(collect_bags, {})
     for _, link in ipairs(opts.items or {}) do

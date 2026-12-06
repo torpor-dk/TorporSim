@@ -24,12 +24,9 @@ local function after(sec, fn)
 end
 local function say(fmt, ...) print(string.format(L[fmt], ...)) end
 
--- one member: {name, realm, class, level, race, talents, items = {{id, enchant, suffix, slot}}} (+ bags for yourself)
+-- one member: {name (first), surname, realm (type slug), realmName, region, class, level, race, talents, items = {{id, enchant, suffix, slot}}} (+ bags for yourself)
 function R.Member(unit, inspect)
-    local name, realm
-    if unit == "player" then name, realm = pc(_G.UnitFullName, "player") end
-    if not name then name, realm = pc(_G.UnitName, unit) end
-    if not realm or realm == "" then realm = pc(_G.GetRealmName) end
+    local who = ns.Identity and ns.Identity(unit) or {}
     local _, cls = pc(_G.UnitClass, unit)
     local _, race = pc(_G.UnitRace, unit)
     if race == "Scourge" then race = "Undead" end
@@ -37,7 +34,8 @@ function R.Member(unit, inspect)
     for _, it in ipairs(ns.CollectGear and ns.CollectGear(unit, true) or {}) do
         items[#items + 1] = { id = it.id, enchant = it.enchant, suffix = it.random_suffix, slot = it.slot }
     end
-    local m = { name = name or "?", realm = realm or "", class = (cls or ""):lower(), level = tonumber((pc(_G.UnitLevel, unit))) or 0,
+    local m = { name = who.name ~= "" and who.name or "?", surname = who.surname, realm = who.realm or "", realmName = who.realmName,
+        region = who.region, class = (cls or ""):lower(), level = tonumber((pc(_G.UnitLevel, unit))) or 0,
         race = race or "", items = items,
         talents = (inspect and ns.InspectTalents and ns.InspectTalents()) or (not inspect and ns.CollectTalents and ns.CollectTalents()) or "" }
     if unit == "player" and ns.CollectBags then

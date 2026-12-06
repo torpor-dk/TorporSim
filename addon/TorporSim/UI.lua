@@ -469,7 +469,8 @@ end
 
 local APIS = {"UnitPower", "UnitPowerMax", "GetTalentInfo", "GetInventoryItemLink", "GetItemInfo",
   "GetSpellBonusDamage", "GetCombatRating", "GetCritChance", "GetSpellCritChance", "C_Item", "FuryveinJackpotDB",
-  "TooltipDataProcessor", "Item", "LootFrame_Update", "ContainerFrame_Update", "GroupLootFrame1", "CharacterFrame", "Minimap"}
+  "TooltipDataProcessor", "Item", "LootFrame_Update", "ContainerFrame_Update", "GroupLootFrame1", "CharacterFrame", "Minimap",
+  "C_AuctionHouse", "QueryAuctionItems", "GetTradeSkillRecipeLink", "GetTradeSkillItemLink", "GetCraftItemLink", "GetCraftRecipeLink"}
 local TEMPLATES = { {"Button", "CharacterFrameTabButtonTemplate"}, {"Button", "PanelTabButtonTemplate"},
   {"EditBox", "SearchBoxTemplate"}, {"Frame", "BasicFrameTemplateWithInset"} }
 local tplState = {}  -- template -> "ok"/"missing"; probed once, so /tsim probe never leaks frames
@@ -478,6 +479,27 @@ function UI.Probe()
   for _, n in ipairs(APIS) do t[#t + 1] = n .. ": " .. type(_G[n]) end
   for name, err in pairs(ns.errors or {}) do t[#t + 1] = "handler disabled after error: " .. name .. ": " .. err end
   t[#t + 1] = "issecretvalue: " .. type(_G.issecretvalue)
+  -- what the name/realm/region APIs return here (Forever: first name + surname, realm types)
+  local function rets(label, f, ...)
+    if type(f) ~= "function" then return label .. ": missing" end
+    local r = (function(...) return { n = _G.select("#", ...), ... } end)(pcall(f, ...)) -- UI.lua has its own local select
+    if not r[1] then return label .. ": error " .. tostring(r[2]) end
+    local out = {}
+    for i = 2, r.n do local v = r[i]; out[#out + 1] = (ns.IsSecret and ns.IsSecret(v)) and "<secret>" or tostring(v) end
+    return label .. ": " .. table.concat(out, ", ")
+  end
+  t[#t + 1] = rets("UnitName(player)", UnitName, "player")
+  t[#t + 1] = rets("GetUnitName(player, true)", GetUnitName, "player", true)
+  t[#t + 1] = rets("UnitFullName(player)", UnitFullName, "player")
+  t[#t + 1] = rets("GetRealmName()", GetRealmName)
+  t[#t + 1] = rets("GetNormalizedRealmName()", GetNormalizedRealmName)
+  t[#t + 1] = rets("GetCurrentRegion()", GetCurrentRegion)
+  t[#t + 1] = rets("GetCurrentRegionName()", GetCurrentRegionName)
+  t[#t + 1] = rets("GetGuildRosterInfo(1)", GetGuildRosterInfo, 1)
+  if ns.Identity and ns.Json then
+    local ok, j = pcall(function() return ns.Json.encode(ns.Identity("player")) end)
+    t[#t + 1] = "export identity: " .. (ok and j or tostring(j))
+  end
   for _, x in ipairs(TEMPLATES) do t[#t + 1] = x[2] .. ": " .. (function()
     tplState[x[2]] = tplState[x[2]] or (pcall(CreateFrame, x[1], nil, UIParent, x[2]) and "ok" or "missing")
     return tplState[x[2]]
@@ -489,6 +511,8 @@ local HELP = {
   "TorporSim:",
   "/tsim – export your character (TSIM-CHAR1 string, bags included) for wowsim.torpor.dk",
   "/tsim raid – inspect raid/party members in range and export them all (TSIM-RAID1 string)",
+  "/tsim ah – full auction house scan (AH open; one every 15 min), else show the last scan (TSIM-AH1); /tsim ah 2 – part 2",
+  "/tsim guild – guild roster with offline members for aggro.torpor.dk (TSIM-GUILD1); /tsim guild 2 – part 2",
   "/tsim import – paste a plan string (TSIM-PLAN1); /tsim list – drop list; /tsim gear – Sim plan tab",
   "/tsim upgrades – Gear Planner; /tsim bis – BiS lists; /tsim chars – your characters; /tsim talents – talents",
   "/tsim tracker – dungeon tracker; /tsim tabs – reset hidden/moved tabs; /tsim scale 0.9 – window size (Ctrl+wheel)",
@@ -513,6 +537,10 @@ function UI.Slash(msg)
   if msg == "list" then return openOr("liste", function() return ns.ListText and ns.ListText() or L["Not loaded"] end) end
   if msg == "gear" then return openOr("gear", function() return L["The Gear tab is not loaded"] end) end
   if msg == "upgrades" then return openOr("level", function() return L["The Upgrades tab is not loaded"] end) end
+  local ah = msg == "ah" and "" or msg:match("^ah%s+(%d+)$")
+  if ah then if ns.AH then return ns.AH.Command(ah) end; return print(L["Not loaded"]) end
+  local gd = msg == "guild" and "" or msg:match("^guild%s+(%d+)$")
+  if gd then if ns.Guild then return ns.Guild.Command(gd) end; return print(L["Not loaded"]) end
   if msg == "raid" then if ns.Raid then return ns.Raid.Start() end; return print(L["TorporSim: raid export is not loaded"]) end
   if msg == "import" then return UI.ShowImport() end
   if msg == "bis" or msg == "chars" or msg == "talents" then return openOr(msg, function() return L["Not loaded"] end) end
