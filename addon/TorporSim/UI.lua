@@ -19,6 +19,7 @@ local function ui()
   if u.expanded == nil then u.expanded = {} end
   return u
 end
+UI.Opt = ui -- Plugin.lua's OneForAll settings page reads and writes the same TorporSimDB.ui
 local function plan() return TorporSimDB and TorporSimDB.plan end
 -- per character (SavedVariablesPerCharacter): tabs = {key = false} hidden tabs, tabOrder = {keys}, lastTab
 local function char()
@@ -144,6 +145,7 @@ local function toggleMinimap(v)
   elseif v and UI.MinimapButton and Minimap then UI.MinimapButton() end
   return v
 end
+UI.SetMinimap = toggleMinimap
 
 local function buildIO(pane)
   local u = ui()
@@ -509,6 +511,7 @@ function UI.Probe()
     local ok, j = pcall(function() return ns.Json.encode(ns.Attune.Export() or {}) end)
     t[#t + 1] = "attune: " .. (ok and j or tostring(j))
     local ok2, u = pcall(ns.Attune.Untitled)
+    if ns.Way then t[#t + 1] = ns.Way.Probe() end
     t[#t + 1] = "attune quest ids without a title here: " .. (not ok2 and tostring(u) or u and (#u == 0 and "none" or table.concat(u, ",")) or "no title API")
   end
   for _, x in ipairs(TEMPLATES) do t[#t + 1] = x[2] .. ": " .. (function()
@@ -528,10 +531,10 @@ local HELP = {
   "/tsim all (or /tsim officer) – everything in one string for aggro.torpor.dk (TSIM-ALL1): characters, guild, Warlords lists, AH scans, runs; /tsim all 2 – part 2",
   "/tsim import – paste a plan string (TSIM-PLAN1); /tsim list – drop list; /tsim gear – Sim plan tab",
   "/tsim upgrades – Gear Planner; /tsim bis – BiS lists; /tsim chars – your characters; /tsim talents – talents",
-  "/tsim attune – attunements and keys",
+  "/tsim attune – attunements and keys; /tsim way – their next steps; /tsim way ony – waypoint to Onyxia's next step",
   "/tsim tracker – dungeon tracker; /tsim run – last end-of-run card (/tsim run 2 – the one before; last 10 kept)",
   "/tsim tabs – reset hidden/moved tabs; /tsim scale 0.9 – window size (Ctrl+wheel)",
-  "/tsim show – show/hide the window",
+  "/tsim show – show/hide the window; /tsim ofa – TorporSim's page in the OneForAll window",
   "/tsim minimap – show/hide the minimap button; /tsim probe – check client APIs",
   "/tsim <itemlink> – export with that item; /tsim help – this help",
 }
@@ -570,6 +573,8 @@ function UI.Slash(msg)
     if not ns.Tracker.ShowCard(tonumber(rn)) then print(L["TorporSim: no run card yet"]) end
     return
   end
+  local wy = msg == "way" and "" or msg:match("^way%s+(.+)$")
+  if wy then if ns.Way then return ns.Way.Command(wy) end; return print(L["Not loaded"]) end
   if msg == "tabs" then return UI.ResetTabs() end
   local sc = msg == "scale" and "" or msg:match("^scale%s+(.+)$")
   if sc then
@@ -578,6 +583,10 @@ function UI.Slash(msg)
     return print(string.format(L["TorporSim: window scale %.2f"], v))
   end
   if msg == "show" then return UI.Toggle() end
+  if msg == "ofa" then
+    if ns.OFA and ns.OFA.Open() then return end
+    return print(L["TorporSim: OneForAll is not loaded (or too old for its plugin API)"])
+  end
   if msg == "minimap" then toggleMinimap(); if UI.optMap then UI.optMap:SetChecked(ui().minimap) end; return end
   if msg == "help" then return help() end
   local o = {}

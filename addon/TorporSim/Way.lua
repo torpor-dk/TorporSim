@@ -1,0 +1,182 @@
+-- TorporSim: attunement step guide and waypoints (/tsim way, clicks in the Attunements tab).
+-- Step texts and coordinates are written by the TorporSim authors from game knowledge (Alliance side; no third-party data
+-- copied). approx = true: the coordinate is a best guess and the UI says "(approx.)". Map ids are classic uiMapIDs; /tsim probe
+-- lists any the client does not know. Waypoints: the client's own (C_Map.SetUserWaypoint + super-track; one only, so the first
+-- step, not in combat) and, when TomTom is loaded, a TomTom waypoint for every step. Every client call is under pcall.
+local _, ns = ...
+ns = ns or _G.TorporSim or {}
+_G.TorporSim = ns
+ns.L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
+local L = ns.L
+local W = {}
+ns.Way = W
+
+W.ZONES = { [1422] = "Western Plaguelands", [1423] = "Eastern Plaguelands", [1428] = "Burning Steppes", [1429] = "Elwynn Forest",
+    [1433] = "Redridge Mountains", [1444] = "Feralas", [1446] = "Tanaris", [1449] = "Un'Goro Crater", [1452] = "Winterspring",
+    [1453] = "Stormwind City" }
+
+-- shared points: { map, x, y, approx }
+local BRM = { 1428, 29.0, 38.0, true }        -- Blackrock Mountain, from Burning Steppes
+local VIGIL_H = { 1428, 85.8, 68.9 }          -- Helendis Riverhorn, Morgan's Vigil
+local VIGIL_M = { 1428, 84.5, 68.6 }          -- Marshal Maxwell, Morgan's Vigil
+local SOLOMON = { 1433, 29.9, 44.4 }          -- Magistrate Solomon, Lakeshire town hall
+local BOLVAR = { 1453, 78.2, 18.1 }           -- Highlord Bolvar Fordragon, Stormwind Keep
+local VALORFIST = { 1422, 42.7, 84.0 }        -- Commander Ashlam Valorfist, Chillwind Camp
+local ARBINGTON = { 1422, 42.7, 83.8 }        -- Alchemist Arbington, Chillwind Camp
+local ANDORHAL = { 1422, 45.0, 68.0, true }
+
+-- [first quest id of the step, or chain id for key-only chains] = { text, point }
+W.STEPS = {
+    [4182] = { "Kill black dragonkin in Burning Steppes, then return to Helendis Riverhorn at Morgan's Vigil", VIGIL_H },
+    [4183] = { "Take Helendis's report to Magistrate Solomon in Lakeshire", SOLOMON },
+    [4184] = { "Bring Solomon's plea to Highlord Bolvar in Stormwind Keep", BOLVAR },
+    [4185] = { "Speak with Lady Katrana Prestor beside Bolvar, then report back to him", BOLVAR },
+    [4186] = { "Return to Magistrate Solomon in Lakeshire", SOLOMON },
+    [4223] = { "Report to Marshal Maxwell at Morgan's Vigil", VIGIL_M },
+    [4224] = { "Find Ragged John in northern Burning Steppes and hear his story; back to Maxwell", { 1428, 65.0, 23.8, true } },
+    [4241] = { "Find Marshal Windsor in Blackrock Mountain, on a ledge near the Blackrock Depths entrance", BRM },
+    [4242] = { "Bring Windsor's news back to Marshal Maxwell at Morgan's Vigil", VIGIL_M },
+    [4264] = { "Loot A Crumpled Up Note from Dark Iron mobs in Blackrock Depths; take it to Marshal Windsor", BRM },
+    [4282] = { "Blackrock Depths: kill General Angerforge and Golem Lord Argelmach for their documents; back to Windsor", BRM },
+    [4322] = { "Blackrock Depths: free Marshal Windsor from the Detention Block and escort him out; turn in to Maxwell", BRM },
+    [6402] = { "Meet Squire Rowe outside the gates of Stormwind and wait for Marshal Windsor", { 1429, 32.1, 49.7, true } },
+    [6403] = { "Follow Windsor into Stormwind Keep and unmask Lady Prestor; speak with Bolvar", BOLVAR },
+    [6501] = { "Take the Dragon's Eye to Haleh at Mazthoril in Winterspring", { 1452, 54.8, 51.4, true } },
+    [6502] = { "Kill General Drakkisath in Upper Blackrock Spire for the Blood of the Black Dragon Champion; back to Haleh", { 1452, 54.8, 51.4, true } },
+    [7848] = { "Take the Core Fragment inside Blackrock Depths (by the Molten Core portal), then talk to Lothos Riftwaker in Blackrock Mountain", BRM },
+    [4742] = { "Talk to Vaelan in Lower Blackrock Spire; gemstones from War Master Voone, Highlord Omokk and Overlord Wyrmthalak", BRM },
+    [4743] = { "Bring the Unforged Seal back to Vaelan in Lower Blackrock Spire and follow his next task", BRM },
+    [7761] = { "Loot Blackhand's Command from the Scarshield Quartermaster in Blackrock Mountain, then touch Drakkisath's Brand in Upper Blackrock Spire", BRM },
+    [5066] = { "Report to Commander Ashlam Valorfist at Chillwind Camp, Western Plaguelands", VALORFIST },
+    [5092] = { "Kill Skeletal Flayers and Slavering Ghouls in Western Plaguelands; back to Valorfist", VALORFIST },
+    [5097] = { "Mark the four towers around Andorhal with the beacons; back to Valorfist", ANDORHAL },
+    [5533] = { "Talk to Alchemist Arbington at Chillwind Camp", ARBINGTON },
+    [5537] = { "Collect Skeletal Fragments from skeletons in Andorhal; back to Arbington", ANDORHAL },
+    [5538] = { "Bring the Imbued Skeletal Fragments and the gold to Krinkle Goodsteel in Gadgetzan for the mold", { 1446, 51.5, 28.7 } },
+    [5801] = { "Forge the key blank in the lava at Fire Plume Ridge, Un'Goro Crater", { 1449, 49.5, 46.0, true } },
+    [5803] = { "Kill Araj the Summoner in Andorhal for his scarab; back to Arbington", ANDORHAL },
+    [5505] = { "Hand everything to Alchemist Arbington for the Skeleton Key", ARBINGTON },
+    [9121] = { "Talk to Archmage Angela Dosantos at Light's Hope Chapel (Argent Dawn Honored or better, plus gold and items)", { 1423, 81.5, 59.8, true } },
+    strat = { "Kill Magistrate Barthilas in Stratholme (undead side) for the Key to the City", { 1423, 27.0, 11.5, true } },
+    dm = { "Kill Pusillin in Dire Maul East for the Crescent Key", { 1444, 64.8, 30.2, true } },
+}
+
+local function first(q) if type(q) == "table" then return q[1] end return q end
+
+-- -> { {key, name, text, map, x, y, approx}, ... }: the next step and up to n - 1 after it (n default 3); {} when done
+function W.Guide(c, p, side, n)
+    n = n or 3
+    local out = {}
+    if not p or p.done then return out end
+    local function add(key, name)
+        local s = W.STEPS[key]
+        if not s then return end
+        local pt = s[2]
+        out[#out + 1] = { key = key, name = name, text = s[1], map = pt[1], x = pt[2], y = pt[3], approx = pt[4] or false }
+    end
+    if #c.steps == 0 then add(c.id, c.name); return out end
+    local started = false
+    for _, s in ipairs(c.steps) do
+        if not s[3] or s[3] == side then
+            local q = first(s[1])
+            if q == p.next then started = true end
+            if started and #out < n then add(q, s[2]) end
+        end
+    end
+    return out
+end
+
+-- "Burning Steppes 85.8, 68.9 (approx.)"
+function W.Where(g)
+    return string.format("%s %.1f, %.1f%s", L[W.ZONES[g.map] or ("map " .. g.map)], g.x, g.y, g.approx and (" " .. L["(approx.)"]) or "")
+end
+
+local function pc(f, ...) if type(f) ~= "function" then return false end return pcall(f, ...) end
+
+-- native: one waypoint, super-tracked; false when the client has no API, cannot place it there, or in combat
+local function native(g)
+    local C, P = _G.C_Map, _G.UiMapPoint
+    if not (C and P and type(C.SetUserWaypoint) == "function" and type(P.CreateFromCoordinates) == "function") then return false end
+    if _G.InCombatLockdown and _G.InCombatLockdown() then return false end
+    if type(C.CanSetUserWaypointOnMap) == "function" then
+        local ok, can = pcall(C.CanSetUserWaypointOnMap, g.map)
+        if ok and can == false then return false end
+    end
+    local ok, point = pcall(P.CreateFromCoordinates, g.map, g.x / 100, g.y / 100)
+    if not ok or not point or not pc(C.SetUserWaypoint, point) then return false end
+    local S = _G.C_SuperTrack
+    if S then pc(S.SetSuperTrackedUserWaypoint, true) end
+    return true
+end
+
+local function tomtom(g)
+    local T = _G.TomTom
+    if type(T) ~= "table" or type(T.AddWaypoint) ~= "function" then return false end
+    local ok, uid = pcall(T.AddWaypoint, T, g.map, g.x / 100, g.y / 100, { title = "TorporSim: " .. g.text, persistent = false })
+    return ok and uid ~= nil and uid ~= false
+end
+
+-- waypoints for a list of guide steps -> native (bool), tomtom (count); prints one line
+function W.Set(list)
+    if type(list) ~= "table" or #list == 0 then return false, 0 end
+    local nat, tt = native(list[1]), 0
+    for _, g in ipairs(list) do if tomtom(g) then tt = tt + 1 end end
+    if nat or tt > 0 then
+        print(string.format(L["TorporSim: waypoint %s – %s"], W.Where(list[1]), L[list[1].text])
+            .. (tt > 0 and string.format(L[" (TomTom: %d)"], tt) or ""))
+    else
+        print(string.format(L["TorporSim: no waypoint API here (TomTom not loaded); go to %s – %s"], W.Where(list[1]), L[list[1].text]))
+    end
+    return nat, tt
+end
+
+local ALIAS = { ony = "onyxia", onyxia = "onyxia", mc = "mc", core = "mc", ubrs = "ubrs", bwl = "bwl", scholo = "scholo",
+    scholomance = "scholo", strat = "strat", stratholme = "strat", dm = "dm", diremaul = "dm", naxx = "naxx", naxxramas = "naxx" }
+
+local function sideOf() return ns.Attune and ns.Attune.Side and ns.Attune.Side() end
+
+-- /tsim way: list; /tsim way <attune>: waypoint to its next step
+function W.Command(arg)
+    local A = ns.Attune
+    local all = A and A.All()
+    if not all then return print(L["TorporSim: this client cannot tell completed quests (/tsim probe)"]) end
+    arg = (arg or ""):lower()
+    if arg == "" then
+        print(L["TorporSim attunements (/tsim way <name> sets a waypoint):"])
+        for _, c in ipairs(A.CHAINS) do
+            local p = all[c.id]
+            if p then
+                local short = c.id == "onyxia" and "ony" or c.id
+                print(string.format("  %s – %s: %s", short, L[c.name], p.done and L["Done"]
+                    or string.format("%d/%d %s %s", p.step, p.of, L["Next:"], L[p.nextText or "?"])))
+            end
+        end
+        return
+    end
+    local id = ALIAS[arg]
+    for _, c in ipairs(A.CHAINS) do
+        if c.id == id then
+            local p = all[c.id]
+            if not p then return print(L["TorporSim: that attunement is not for your faction"]) end
+            if p.done then return print(string.format(L["TorporSim: %s is done"], L[c.name])) end
+            local g = W.Guide(c, p, sideOf(), 1)
+            if #g == 0 then return print(L["TorporSim: no guide for that step yet"]) end
+            return W.Set(g)
+        end
+    end
+    print(L["TorporSim: /tsim way ony|mc|ubrs|bwl|scholo|strat|dm|naxx"])
+end
+
+-- /tsim probe line
+function W.Probe()
+    local C = _G.C_Map
+    local miss = {}
+    if C and type(C.GetMapInfo) == "function" then
+        for id in pairs(W.ZONES) do local ok, i = pcall(C.GetMapInfo, id); if not ok or type(i) ~= "table" then miss[#miss + 1] = id end end
+        table.sort(miss)
+    end
+    return string.format("waypoints: native %s, super-track %s, TomTom %s, unknown map ids: %s",
+        type(C and C.SetUserWaypoint) == "function" and type(_G.UiMapPoint) == "table" and "yes" or "no",
+        type(_G.C_SuperTrack) == "table" and "yes" or "no", type(_G.TomTom) == "table" and "yes" or "no",
+        #miss == 0 and "none" or table.concat(miss, ","))
+end

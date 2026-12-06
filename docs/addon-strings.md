@@ -1,4 +1,4 @@
-# TorporSim strings: TSIM-CHAR1, TSIM-RAID1, TSIM-PLAN1
+# TorporSim strings: TSIM-CHAR1, TSIM-RAID1, TSIM-ALL1, TSIM-PLAN1
 
 Status: 2026-12-05. Every string between the addon (`addon/TorporSim`) and wowsim.torpor.dk has the same shape:
 
@@ -21,6 +21,7 @@ Decoder rules (the addon's `ns.UnpackString` and the site's `decodeAddon` in `si
 |---|---|---|---|
 | `TSIM-CHAR1` | game -> site | `/tsim` (Import/Export tab, "Export") | site importer: Import -> Addon |
 | `TSIM-RAID1` | game -> site | `/tsim raid` | site Guild tab (later) |
+| `TSIM-ALL1` | game -> aggro.torpor.dk | `/tsim all` (alias `/tsim officer`) | aggro-guild `POST /api/import` |
 | `TSIM-PLAN1` | site -> game | site planner (`site/plan-export.js`) | `/tsim import` |
 
 The old plan prefix `TSIM1:` is the same as `TSIM-PLAN1:` and is still accepted by the addon.
@@ -92,6 +93,28 @@ The JSON is the addon export (`ns.BuildExport`, Export.lua), unchanged except th
   inspected one at a time: `NotifyInspect`, wait for `INSPECT_READY` with that member's GUID (4 s timeout, then skipped),
   read gear and talents (`GetTalentInfo(tab, i, true)`), `ClearInspectPlayer`, wait 1.5 s, next. Chat shows
   "TorporSim raid: 3/12 Name" per member and a summary at the end; the string opens in the copy box.
+
+## TSIM-ALL1: everything at once (aggro.torpor.dk)
+
+`/tsim all` (alias `/tsim officer`, addon `All.lua`) reads the guild roster fresh (as `/tsim guild`), then packs everything the addon knows:
+
+```js
+{ v: 1, exportedAt, part, parts, sections: [{ kind, data }] }  // sections in this order:
+// "char"      TSIM-CHAR1 JSON: this character (fresh, counts as an export), then every other character from its last logout or export
+// "chars"     { v: 1, chars: [{ key, name, realm, class, level, spec, ilvl, seen, export }] }   the Characters tab
+// "raid"      TSIM-RAID1 JSON of the last /tsim raid this session
+// "guild"     TSIM-GUILD1 JSON, one section per roster part
+// "war"       TSIM-WAR1 JSON of the whole Warlords Forever guild book (raid warnings and every other collection too), per part
+// "ah"        TSIM-AH1 JSON of every saved auction house (all realms, factions and neutral), per part, each followed by
+// "ahHistory" { faction, realmName, region, hist: { "<item id>": [[at, min, median]] } }   its 14-day history, in chunks
+// "tracker"   { v: 1, chars: [{ char, runs (end-of-run cards), run (last run: zone, t0, kills: [{ npc, at }], loot feed) }] }
+```
+
+Other characters' `TorporSimCharDB` is not loaded in game, so each character's export, run cards and last run are copied to
+`TorporSimDB.chars[key]` (`charJson`, `runs`, `run`) at logout and at each export: an alt is included from its next logout. The copy box
+says how many characters are missing. A section never spans parts; parts fill up to 190 000 JSON bytes (under the server's 256 KB):
+`/tsim all 2` shows part 2. The server imports `char`, `raid`, `guild`, `war` and `ah` with each string's own role checks (guild and war:
+officers only) and reports the rest as skipped.
 
 ## TSIM-PLAN1: plan from the site
 

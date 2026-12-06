@@ -1,5 +1,19 @@
 # TorporSim changelog
 
+## 4.7.0 (2026-12-06)
+- OneForAll plugin (`Plugin.lua`, only when OneForAll 6.10+ is loaded; `## OptionalDeps: OneForAll`): a "Torpor Sim" page in
+  OneForAll's "3rd party plugins" tab with your last export, buttons for `/tsim`, `/tsim all`, `/tsim guild`, `/tsim war`,
+  `/tsim ah` (auction house open) and the TorporSim window, and a pointer to aggro.torpor.dk/guild → Import. A "Torpor Sim
+  settings" page (minimap button, window scale, character sheet, bags, quest reward, export reminder, tooltip) writes the same
+  `TorporSimDB` options as the Import/Export tab. An info bar element (tooltip: last export; click: the page). `/tsim ofa` opens
+  the page. Uses OneForAll's public `OneForAll_API` (version 1) only, every call guarded; no OneForAll data is read or copied.
+- Attunement guide and waypoints: click an attunement in the Attunements tab for its next three steps (what to do, zone and
+  coordinates; "(approx.)" where the spot is a best guess). Click a step for a waypoint, Shift-click to pick several, "Way all"
+  for the picked (or all shown) steps. The client's own waypoint (super-tracked; one, so the first step; not in combat) and,
+  with TomTom loaded (`## OptionalDeps: TomTom`), a TomTom waypoint per step. `/tsim way` lists your attunements, `/tsim way ony`
+  (mc, ubrs, bwl, scholo, strat, dm, naxx) sets the next step's waypoint. Alliance steps; texts and coordinates written by us.
+  `/tsim probe` shows the waypoint APIs and any map id the client does not know.
+
 ## 4.6.0 (2026-12-06)
 - `/tsim war`: the guild's world PvP lists from the Warlords Forever addon (bounties and claims, Kill On Sight, blacklist,
   members' kill counts, title ladder, war effort) as a `TSIM-WAR1` string for aggro.torpor.dk's PvP tab (officers import it).

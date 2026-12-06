@@ -94,6 +94,7 @@ local function side()
     f = okc and NS(f)
     return f == "Alliance" and "A" or f == "Horde" and "H" or nil
 end
+A.Side = side
 
 -- -> { [id] = { done, step, of, next?, nextText? } } for every chain, or nil when the client cannot tell completed quests
 function A.All()
@@ -132,10 +133,20 @@ function A.Untitled()
 end
 
 ---------------------------------------------------------------- tab
-local T = { rows = {} }
+-- a chain row expands (click) into its next steps (Way.lua); click a step = waypoint, shift-click = select, "Way all" = the
+-- selected steps (or every shown step when none is selected)
+local T = { rows = {}, open = {}, sel = {} }
+A.Tab = T
 
 local function render(b, i)
     local r = T.rows[i]
+    b.row = r
+    if r.g then
+        local g = r.g
+        b.text:SetText((T.sel[g.key] and "|cff40ff40[x]|r " or "      ") .. L[g.text])
+        b.right:SetText("|cffaaaaaa" .. (ns.Way and ns.Way.Where(g) or "") .. "|r")
+        return
+    end
     local p = r.p
     local state
     if p.done then state = "|cff40ff40" .. L["Done"] .. "|r"
@@ -143,27 +154,71 @@ local function render(b, i)
         state = string.format("%d/%d", p.step, p.of)
         if p.nextText then state = state .. "  |cffaaaaaa" .. L["Next:"] .. "|r " .. L[p.nextText] .. (p.next and (" |cff808080(" .. p.next .. ")|r") or "") end
     end
-    b.text:SetText(L[r.c.name])
+    b.text:SetText((p.done and "   " or (T.open[r.c.id] and "- " or "+ ")) .. L[r.c.name])
     b.right:SetText(state)
 end
 
+-- the visible step rows' guide entries
+function T.Shown()
+    local out = {}
+    for _, r in ipairs(T.rows) do if r.g then out[#out + 1] = r.g end end
+    return out
+end
+
+function T.Selected()
+    local out = {}
+    for _, g in ipairs(T.Shown()) do if T.sel[g.key] then out[#out + 1] = g end end
+    return out
+end
+
+function T.Click(r, shift)
+    if not r then return end
+    if r.g then
+        if shift then T.sel[r.g.key] = not T.sel[r.g.key] or nil; return A.TabRefresh() end
+        if ns.Way then ns.Way.Set({ r.g }) end
+        return
+    end
+    if r.p.done then return end
+    T.open[r.c.id] = not T.open[r.c.id] or nil
+    A.TabRefresh()
+end
+
+function T.WayAll()
+    if not ns.Way then return end
+    local l = T.Selected()
+    ns.Way.Set(#l > 0 and l or T.Shown())
+end
+
 function A.TabRefresh()
-    if not T.list then return end
     local all = A.All()
     T.rows = {}
-    for _, c in ipairs(A.CHAINS) do local p = all and all[c.id]; if p then T.rows[#T.rows + 1] = { c = c, p = p } end end
-    T.note:SetText(all and L["Your attunements and keys (quest log and key items, bank and keyring included)."]
+    local sd = side()
+    for _, c in ipairs(A.CHAINS) do
+        local p = all and all[c.id]
+        if p then
+            T.rows[#T.rows + 1] = { c = c, p = p }
+            if T.open[c.id] and ns.Way then
+                for _, g in ipairs(ns.Way.Guide(c, p, sd)) do T.rows[#T.rows + 1] = { g = g } end
+            end
+        end
+    end
+    if not T.list then return end
+    T.note:SetText(all and L["Click an attunement for its next steps; click a step for a waypoint, Shift-click to pick several."]
         or L["This client cannot tell completed quests (/tsim probe)."])
     T.list.update(#T.rows)
 end
 
 local function build(pane)
     T.note = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); T.note:SetPoint("TOPLEFT", 4, -4)
+    local way = _G.CreateFrame("Button", nil, pane, "UIPanelButtonTemplate")
+    way:SetSize(80, 20); way:SetPoint("TOPRIGHT", -4, 0); way:SetText(L["Way all"])
+    way:SetScript("OnClick", function() T.WayAll() end)
     T.list = ns.Panels.NewList(pane, "TorporSimAttuneScroll", 14, 20, function(p)
-        local b = _G.CreateFrame("Frame", nil, p)
+        local b = _G.CreateFrame("Button", nil, p)
         b:SetHeight(20)
         b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); b.text:SetPoint("LEFT", 4, 0); b.text:SetJustifyH("LEFT")
         b.right = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); b.right:SetPoint("RIGHT", -4, 0); b.right:SetJustifyH("RIGHT")
+        b:SetScript("OnClick", function(self) T.Click(self.row, _G.IsShiftKeyDown and _G.IsShiftKeyDown()) end)
         return b
     end, render, 0, -24, 552)
 end

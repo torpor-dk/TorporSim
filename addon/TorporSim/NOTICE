@@ -52,6 +52,15 @@ MythicSim Forever.lua / WoWSims Exporter (MIT) - Export.lua
   Forever.lua (MIT), which follows the WoWSims Exporter, Copyright (c) 2022 General Wrex (MIT). The MIT permission notice
   above applies to those parts.
 
+Way.lua - attunement step texts and coordinates
+  Written by the TorporSim authors from game knowledge; no third-party guide, database or addon data copied. It calls TomTom's
+  AddWaypoint when TomTom is installed (interop only, no TomTom code included).
+
+OneForAll plugin API (interop only) - Plugin.lua
+  Plugin.lua calls OneForAll's public plugin API (the global OneForAll_API, version 1, documented in OneForAll's API.md) to add
+  TorporSim pages and an info bar element to the OneForAll window when OneForAll is installed. No OneForAll code, data, art or
+  texts are copied for this, and none of its private tables or saved variables are read.
+
 AtlasLoot Classic - not included
   AtlasLootClassic ships the GPL-2.0 text without an "or any later version" grant, so it is not compatible with
   GPL-3.0-or-later. The drop chances and the AtlasLoot-only boss entries that the website's data has are left out of
