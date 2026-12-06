@@ -14,6 +14,8 @@ Every string is `<PREFIX>:` + base64(JSON) + `.` + crc32 of the JSON (hex).
 | `/tsim raid` | `TSIM-RAID1` (raid/party members in range) | aggro.torpor.dk Import (officers) |
 | `/tsim ah` | `TSIM-AH1` (auction house prices) | aggro.torpor.dk AH scan |
 | `/tsim guild` | `TSIM-GUILD1` (guild roster, offline members included) | aggro.torpor.dk Import (officers) |
+| `/tsim war` | `TSIM-WAR1` (Warlords Forever PvP lists) | aggro.torpor.dk PvP tab, Import (officers) |
+| `/tsim all` (`/tsim officer`) | `TSIM-ALL1` (everything above for aggro.torpor.dk: all characters, guild, war, AH, runs) | aggro.torpor.dk Import (guild/war parts: officers) |
 
 ### Auction house scan
 Open the auction house and type `/tsim ah` (or click "TorporSim scan"). The client allows one full scan every 15 minutes;
@@ -40,6 +42,12 @@ included). No `attune` when the client cannot tell completed quests. Zul'Gurub a
 string. JSON: `{ "v": 1, "guild": { "name", "region", "realm", "realmName", "faction" }, "exportedAt", "part", "parts",
 "ranks": [{ "index", "name" }], "members": [{ "name", "surname", "rank", "class", "level", "online" | "lastOnline" }] }`; rank index 0 is the
 guild master. More than 1000 members come in parts: `/tsim guild 2` shows part 2.
+
+### Warlords Forever PvP lists
+With the Warlords Forever addon loaded, `/tsim war` shows a `TSIM-WAR1` string of your guild's book: bounties and claims, Kill On Sight,
+blacklist, members' kill counts, the title ladder and the war effort. JSON: `{ "v": 1, "guild": { ... as above }, "exportedAt", "part",
+"parts", "entries": [{ "c", "k", "e" }] }`, `c` a book collection (or `seen` for a Kill On Sight sighting), `k` its id, `e` the entry's
+plain fields. Warlords Forever's data is only read. A big book comes in parts: `/tsim war 2` shows part 2.
 
 ## In game
 - **Quest rewards:** the best choice gets a green border and a tooltip line: "best for you (+x%)" for an upgrade by your plan

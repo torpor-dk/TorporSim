@@ -117,7 +117,7 @@ local function buildExport(o)
   refreshChrome()
   if not ns.BuildExport then return L["Export is not loaded"] end
   local json = ns.BuildExport(o or {})
-  if ns.Chars and ns.Chars.MarkExport then ns.Chars.MarkExport() end
+  if ns.Chars and ns.Chars.MarkExport then ns.Chars.MarkExport(json) end
   return ns.PackString and ns.PackString("TSIM-CHAR1", json) or json
 end
 UI.ExportString = buildExport
@@ -524,6 +524,8 @@ local HELP = {
   "/tsim raid – inspect raid/party members in range and export them all (TSIM-RAID1 string)",
   "/tsim ah – full auction house scan (AH open; one every 15 min), else show the last scan (TSIM-AH1); /tsim ah 2 – part 2",
   "/tsim guild – guild roster with offline members for aggro.torpor.dk (TSIM-GUILD1); /tsim guild 2 – part 2",
+  "/tsim war – Warlords Forever PvP lists (bounties, Kill On Sight, kill ladder, war effort) for aggro.torpor.dk (TSIM-WAR1); /tsim war 2 – part 2",
+  "/tsim all (or /tsim officer) – everything in one string for aggro.torpor.dk (TSIM-ALL1): characters, guild, Warlords lists, AH scans, runs; /tsim all 2 – part 2",
   "/tsim import – paste a plan string (TSIM-PLAN1); /tsim list – drop list; /tsim gear – Sim plan tab",
   "/tsim upgrades – Gear Planner; /tsim bis – BiS lists; /tsim chars – your characters; /tsim talents – talents",
   "/tsim attune – attunements and keys",
@@ -554,6 +556,10 @@ function UI.Slash(msg)
   if ah then if ns.AH then return ns.AH.Command(ah) end; return print(L["Not loaded"]) end
   local gd = msg == "guild" and "" or msg:match("^guild%s+(%d+)$")
   if gd then if ns.Guild then return ns.Guild.Command(gd) end; return print(L["Not loaded"]) end
+  local wr = msg == "war" and "" or msg:match("^war%s+(%d+)$")
+  if wr then if ns.War then return ns.War.Command(wr) end; return print(L["Not loaded"]) end
+  local al = (msg == "all" or msg == "officer") and "" or msg:match("^all%s+(%d+)$") or msg:match("^officer%s+(%d+)$")
+  if al then if ns.All then return ns.All.Command(al) end; return print(L["Not loaded"]) end
   if msg == "raid" then if ns.Raid then return ns.Raid.Start() end; return print(L["TorporSim: raid export is not loaded"]) end
   if msg == "import" then return UI.ShowImport() end
   if msg == "bis" or msg == "chars" or msg == "talents" or msg == "attune" then return openOr(msg, function() return L["Not loaded"] end) end

@@ -116,8 +116,8 @@ end
 
 ---------------------------------------------------------------- export
 -- -> list of TSIM-AH1 strings: {"at", "faction" (alliance | horde | neutral), "items": [{"id", "median", "min", "qty"}], "realm" (type slug), "realmName",
--- "region", "v": 1} (keys sorted)
-function A.Strings(st)
+-- "region", "v": 1} (keys sorted); raw: the JSON texts (TSIM-ALL1)
+function A.Strings(st, raw)
     st = st or A.Latest()
     if type(st) ~= "table" or type(st.items) ~= "table" or not ns.PackString then return {} end
     local ids = {}
@@ -130,7 +130,8 @@ function A.Strings(st)
         .. (st.region and (',"region":' .. J.string(st.region)) or "") .. ',"v":1}'
     local out, parts, size = {}, {}, 0
     local function flush()
-        if #parts > 0 then out[#out + 1] = ns.PackString("TSIM-AH1", head .. table.concat(parts, ",") .. tail) end
+        local j = head .. table.concat(parts, ",") .. tail
+        if #parts > 0 then out[#out + 1] = raw and j or ns.PackString("TSIM-AH1", j) end
         parts, size = {}, 0
     end
     for _, id in ipairs(ids) do

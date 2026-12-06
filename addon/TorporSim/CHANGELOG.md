@@ -1,5 +1,16 @@
 # TorporSim changelog
 
+## 4.6.0 (2026-12-06)
+- `/tsim war`: the guild's world PvP lists from the Warlords Forever addon (bounties and claims, Kill On Sight, blacklist,
+  members' kill counts, title ladder, war effort) as a `TSIM-WAR1` string for aggro.torpor.dk's PvP tab (officers import it).
+  Reads `WarlordsForeverDB` only (under pcall, entries copied, nothing written back); says so when Warlords Forever is not loaded.
+  A big book is split into parts under 256 KB: `/tsim war 2` shows part 2.
+- `/tsim all` (alias `/tsim officer`): everything for aggro.torpor.dk in one `TSIM-ALL1` string instead of `/tsim`, `/tsim guild`,
+  `/tsim war`, `/tsim ah` one by one: every character of the account (alts from their last logout: log in once on each), the last
+  `/tsim raid`, a fresh guild roster, the whole Warlords Forever book, every saved AH scan with its 14-day history, and dungeon
+  tracker runs (kills, loot feed). The copy box says what is inside; guild and Warlords parts count only from officers. Split
+  into parts under 256 KB: `/tsim all 2` shows part 2.
+
 ## 4.5.0 (2026-12-06)
 - Attunements tab (`/tsim attune`): Onyxia (Drakefire Amulet), Molten Core, UBRS (Seal of Ascension), Blackwing Lair, Scholomance
   (Skeleton Key), Stratholme (Key to the City), Dire Maul (Crescent Key) and Naxxramas, each with your step and the next quest.

@@ -52,6 +52,18 @@ function C.Save()
     return e
 end
 
+-- at logout: what /tsim all on another character exports for this one (TorporSimCharDB is only loaded for its own character):
+-- the TSIM-CHAR1 JSON and the dungeon tracker's run cards and last run (kills, loot feed)
+function C.Cache()
+    local e = C.Save()
+    local ok, json = pcall(function() return ns.BuildExport and ns.BuildExport({}) end)
+    if ok and type(json) == "string" then e.charJson = json end
+    local c = _G.TorporSimCharDB
+    if type(c) == "table" then e.runs, e.run = c.runs, c.run end
+    return e
+end
+function C.Key() return key() end
+
 -- worn item ids "id,id,..." (what a nudge compares with the last export); nil when no slot reads
 local function gearSig()
     local t, any = {}, false
@@ -63,9 +75,11 @@ local function gearSig()
     return any and table.concat(t, ",") or nil
 end
 
--- e.export is the last TSIM-CHAR1 export time; level and gear then are kept for the re-export nudge
-function C.MarkExport()
+-- e.export is the last TSIM-CHAR1 export time; level and gear then are kept for the re-export nudge; json (that export) is kept
+-- account-wide as e.charJson, so /tsim all on another character includes this one
+function C.MarkExport(json)
     local e = C.Save()
+    if type(json) == "string" then e.charJson = json end
     e.export = pc(_G.time) or 0
     e.exportLevel, e.exportGear = e.level, gearSig()
 end
@@ -152,7 +166,7 @@ if _G.CreateFrame then
     for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED", "CHARACTER_POINTS_CHANGED", "PLAYER_LOGOUT",
         "PLAYER_REGEN_ENABLED" }) do f:RegisterEvent(e) end
     f:SetScript("OnEvent", Guard("Chars.OnEvent", function(_, e)
-        if e == "PLAYER_LOGOUT" then return C.Save() end
+        if e == "PLAYER_LOGOUT" then return C.Cache() end
         if e == "PLAYER_REGEN_ENABLED" then if nudgeDue then C.Nudge() end; return end
         local T2 = _G.C_Timer
         if not (T2 and T2.After) then C.Save(); return C.Nudge() end

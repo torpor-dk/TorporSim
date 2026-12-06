@@ -73,8 +73,8 @@ function G.Build(at)
         guild = { name = gname, region = me.region, realm = me.realm, realmName = me.realmName, faction = type(faction) == "string" and faction:lower() or nil } }
 end
 
--- -> list of TSIM-GUILD1 strings; each holds the guild, ranks, exportedAt, part, parts and a share of the members
-function G.Strings(d)
+-- -> list of TSIM-GUILD1 strings (raw: the JSON texts, for TSIM-ALL1); each holds the guild, ranks, exportedAt, part, parts and a share of the members
+function G.Strings(d, raw)
     local J, head = ns.Json, {}
     for k, v in pairs(d) do if k ~= "members" then head[k] = v end end
     head.members, head.part, head.parts = {}, 999, 999
@@ -89,7 +89,7 @@ function G.Strings(d)
     local out = {}
     for i, c in ipairs(chunks) do
         head.members, head.part, head.parts = c, i, #chunks
-        out[i] = ns.PackString("TSIM-GUILD1", J.encode(head))
+        out[i] = raw and J.encode(head) or ns.PackString("TSIM-GUILD1", J.encode(head))
     end
     return out
 end
@@ -114,20 +114,20 @@ function G.Finish()
     if not p then return end
     local ok, d = pcall(G.Build, tonumber((pc(_G.time))) or 0)
     if p.prev == false then pc(_G.SetGuildRosterShowOffline, false) end -- put the player's setting back
-    if not ok then return say("TorporSim guild: could not read the roster: %s", tostring(d)) end
-    if not d then return say("TorporSim guild: you are not in a guild") end
-    G.last = G.Strings(d)
-    say("TorporSim guild: %d members", #d.members)
-    return G.Show(1)
+    if not ok then say("TorporSim guild: could not read the roster: %s", tostring(d)); d = nil
+    elseif not d then say("TorporSim guild: you are not in a guild")
+    else G.last = G.Strings(d); say("TorporSim guild: %d members", #d.members) end
+    if p.done then local ok2, err = pcall(p.done, d); if not ok2 then say("TorporSim all: %s", tostring(err)) end; return end -- /tsim all
+    if d then return G.Show(1) end
 end
 
--- /tsim guild: read the roster and show it; /tsim guild N: part N of the last read
-function G.Command(arg)
+-- /tsim guild: read the roster and show it; /tsim guild N: part N of the last read. done(roster | nil): called instead of showing it
+function G.Command(arg, done)
     local n = tonumber(arg)
     if n and G.last then return G.Show(n) end
-    if not pc(_G.IsInGuild) then return say("TorporSim guild: you are not in a guild") end
-    if pending then return say("TorporSim guild: already reading the roster") end
-    local p = { prev = pc(_G.GetGuildRosterShowOffline) }
+    if not pc(_G.IsInGuild) then say("TorporSim guild: you are not in a guild"); if done then done(nil) end; return end
+    if pending then say("TorporSim guild: already reading the roster"); if done then done(nil) end; return end
+    local p = { prev = pc(_G.GetGuildRosterShowOffline), done = done }
     pending = p
     if p.prev ~= true then pc(_G.SetGuildRosterShowOffline, true) end -- unknown (nil) too: a roster without offline members would mark them all as left on the server
     local C = _G.C_GuildInfo

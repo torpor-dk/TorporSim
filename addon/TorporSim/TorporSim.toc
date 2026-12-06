@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: TorporSim
-## Notes: Gear Planner, BiS lists, dungeon tracker and exports for wowsim.torpor.dk; gear upgrades for your level; AH scan, professions and guild roster for aggro.torpor.dk
+## Notes: Gear Planner, BiS lists, dungeon tracker and exports for wowsim.torpor.dk; gear upgrades for your level; AH scan, professions, guild roster and Warlords Forever PvP lists for aggro.torpor.dk
 ## Author: TorporSim
-## Version: 4.5.0
+## Version: 4.6.0
 ## X-License: GPL-3.0-or-later
 ## SavedVariables: TorporSimDB
 ## SavedVariablesPerCharacter: TorporSimCharDB
@@ -26,3 +26,5 @@ Professions.lua
 Attune.lua
 AH.lua
 Guild.lua
+War.lua
+All.lua
