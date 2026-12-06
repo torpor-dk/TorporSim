@@ -30,7 +30,7 @@ local function inCombat() return InCombatLockdown and InCombatLockdown() end
 local function fire(e) if ns.Fire then ns.Fire(e) end end
 
 -- default tab order; "liste": the drop-list tab key, kept for saved ui.tab. "io" (Import/Export + options) is always shown, last.
-local ORDER = { level = 1, bis = 2, gear = 3, ["liste"] = 4, chars = 5, talents = 6, attune = 7, io = 99 }
+local ORDER = { level = 1, bis = 2, gear = 3, ["liste"] = 4, chars = 5, talents = 6, attune = 7, orders = 8, io = 99 }
 local tabs = {}       -- key -> {label, build, refresh, pane, built}
 local tabBtns = {}    -- index -> button
 local current         -- selected tab key
@@ -106,6 +106,9 @@ local function setMode(m)
   if m == "import" then
     UI.hint:SetText(L["Paste the plan string (TSIM-PLAN1) from wowsim.torpor.dk (Ctrl-V)"]); UI.importBtn:Show()
     if UI.title then UI.title:SetText(L["TorporSim: Import plan from wowsim.torpor.dk"]) end
+  elseif m == "order" then
+    UI.hint:SetText(L["Paste order strings (TSIM-ORDER1) from aggro.torpor.dk → Orders (Ctrl-V)"]); UI.importBtn:Show()
+    if UI.title then UI.title:SetText(L["TorporSim: Load orders from aggro.torpor.dk"]) end
   else
     UI.hint:SetText(L["Copy this string (Ctrl-C) and paste it on wowsim.torpor.dk → Import → Addon"]); UI.importBtn:Hide()
     if UI.title then UI.title:SetText(L["Export to wowsim.torpor.dk"]) end
@@ -172,6 +175,15 @@ local function buildIO(pane)
   local ib = CreateFrame("Button", nil, pane, "UIPanelButtonTemplate")
   ib:SetSize(100, 22); ib:SetPoint("BOTTOMRIGHT", 0, 124); ib:SetText(L["Import"])
   ib:SetScript("OnClick", function()
+    local text = UI.edit:GetText() or ""
+    if mode == "order" or text:find("TSIM-ORDER1:", 1, true) then -- order strings from aggro.torpor.dk (Orders.lua)
+      if not ns.Orders then return setStatus(L["Not loaded"], 1, 0.2, 0.2) end
+      local ok, msg = ns.Orders.Import(text)
+      if not ok then return setStatus(msg, 1, 0.2, 0.2) end
+      setStatus(msg, 0.2, 1, 0.2); UI.edit:SetText("")
+      if tabs.orders then UI.Open("orders") end
+      return
+    end
     if not ns.ImportPlan then return setStatus(L["Import is not loaded"], 1, 0.2, 0.2) end
     local ok, msg = ns.ImportPlan(UI.edit:GetText())
     if ok then
@@ -464,11 +476,11 @@ function UI.Show(text, title)
   UI.edit:SetText(text); UI.edit:SetFocus(); UI.edit:HighlightText()
 end
 
--- paste box: "Import" button runs ImportPlan on the text
-function UI.ShowImport()
-  if deferred(UI.ShowImport) then return end
+-- paste box: "Import" button runs ImportPlan on the text (kind "order": Orders.Import, /tsim order)
+function UI.ShowImport(kind)
+  if deferred(function() UI.ShowImport(kind) end) then return end
   local f = window()
-  f:Show(); select("io", true); setMode("import"); setStatus("", 1, 1, 1)
+  f:Show(); select("io", true); setMode(kind == "order" and "order" or "import"); setStatus("", 1, 1, 1)
   UI.edit:SetText(""); UI.edit:SetFocus()
 end
 
@@ -531,6 +543,7 @@ local HELP = {
   "/tsim all (or /tsim officer) – everything in one string for aggro.torpor.dk (TSIM-ALL1): characters, guild, Warlords lists, AH scans, runs; /tsim all 2 – part 2",
   "/tsim import – paste a plan string (TSIM-PLAN1); /tsim list – drop list; /tsim gear – Sim plan tab",
   "/tsim upgrades – Gear Planner; /tsim bis – BiS lists; /tsim chars – your characters; /tsim talents – talents",
+  "/tsim order – paste guild order strings (TSIM-ORDER1) from aggro.torpor.dk; at the mailbox, COD mails within an order's cap get a Pay COD button",
   "/tsim attune – attunements and keys; /tsim way – their next steps; /tsim way ony – waypoint to Onyxia's next step",
   "/tsim tracker – dungeon tracker; /tsim run – last end-of-run card (/tsim run 2 – the one before; last 10 kept)",
   "/tsim tabs – reset hidden/moved tabs; /tsim scale 0.9 – window size (Ctrl+wheel)",
@@ -565,6 +578,7 @@ function UI.Slash(msg)
   if al then if ns.All then return ns.All.Command(al) end; return print(L["Not loaded"]) end
   if msg == "raid" then if ns.Raid then return ns.Raid.Start() end; return print(L["TorporSim: raid export is not loaded"]) end
   if msg == "import" then return UI.ShowImport() end
+  if msg == "order" or msg == "orders" then return UI.ShowImport("order") end
   if msg == "bis" or msg == "chars" or msg == "talents" or msg == "attune" then return openOr(msg, function() return L["Not loaded"] end) end
   if msg == "tracker" then if ns.Tracker then return ns.Tracker.Toggle() end; return print(L["Not loaded"]) end
   local rn = msg == "run" and "1" or msg:match("^run%s+(%d+)$")

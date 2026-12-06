@@ -49,6 +49,16 @@ blacklist, members' kill counts, the title ladder and the war effort. JSON: `{ "
 "parts", "entries": [{ "c", "k", "e" }] }`, `c` a book collection (or `seen` for a Kill On Sight sighting), `k` its id, `e` the entry's
 plain fields. Warlords Forever's data is only read. A big book comes in parts: `/tsim war 2` shows part 2.
 
+### Guild orders: Pay COD
+On aggro.torpor.dk → Orders the order's owner copies a `TSIM-ORDER1` string (`{ "v": 1, "orderId", "recipient", "lines":
+[{ "itemId", "qty", "maxCopperEach" }], "claims": [{ "from", "itemId", "qty", "copperEach" }] }`). `/tsim order` pastes one or more
+(kept per character; the Orders tab shows lines, what is left, paid and who claimed what; right-click an order to forget it).
+At the mailbox a small list beside the mail window shows every COD mail: when the sender has a claim on each attached item, the
+items are on the order and not more than is left, and the COD is at most count × `maxCopperEach`, it gets a "Pay COD" button,
+else the reason ("over cap", "not in order", "more than ordered", "order is for"). The button opens the mail and the game's own
+COD popup: you confirm there. Nothing is paid without that popup, nothing in combat. The payment counts on the order line once
+the mail has no COD left.
+
 ## In game
 - **Quest rewards:** the best choice gets a green border and a tooltip line: "best for you (+x%)" for an upgrade by your plan
   and class, else "best vendor value". You still pick the reward yourself. Turn it off with "Mark best quest reward".

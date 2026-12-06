@@ -1,5 +1,14 @@
 # TorporSim changelog
 
+## 4.8.0 (2026-12-06)
+- Pay COD for guild orders (`Orders.lua`): `/tsim order` pastes one or more `TSIM-ORDER1` strings from aggro.torpor.dk → Orders
+  (kept per character, `TorporSimCharDB.orders`); a new Orders tab lists each order's lines, what is left, what was paid and who
+  claimed what. At the mailbox a list beside the mail window checks every COD mail: sender has a claim on every attached item
+  (name, name-realm or the first name of "First Surname", any case), every item is on the order and not more than is left, and
+  COD ≤ count × the line's max per item (free lines: free only). Such mails get "Pay COD x g": one click opens the mail and the
+  game's own COD popup, which you confirm (never confirmed by the addon, nothing in combat). Others show why ("over cap",
+  "not in order", "more than ordered"). A payment counts on its line once the mail's COD is gone (not when bags were full).
+
 ## 4.7.0 (2026-12-06)
 - OneForAll plugin (`Plugin.lua`, only when OneForAll 6.10+ is loaded; `## OptionalDeps: OneForAll`): a "Torpor Sim" page in
   OneForAll's "3rd party plugins" tab with your last export, buttons for `/tsim`, `/tsim all`, `/tsim guild`, `/tsim war`,
