@@ -1,5 +1,6 @@
 -- TorporSim: characters overview (all characters of the account that ran the addon): level, class, spec, average item level and
 -- the last export, kept in TorporSimDB.chars["Name-Realm"]. One debounced save (3 s) after the events; nothing on a timer.
+-- After the save: one quiet re-export nudge per session when the export is old or you dinged / changed gear since.
 -- UX inspired by OneForAll by Smoergi.
 local _, ns = ...
 ns = ns or _G.TorporSim or {}
@@ -51,9 +52,44 @@ function C.Save()
     return e
 end
 
+-- worn item ids "id,id,..." (what a nudge compares with the last export); nil when no slot reads
+local function gearSig()
+    local t, any = {}, false
+    for i, s in ipairs(SLOTS) do
+        local link = pc(_G.GetInventoryItemLink, "player", s)
+        local id = type(link) == "string" and link:match("item:(%d+)") or nil
+        t[i] = id or "0"; any = any or id ~= nil
+    end
+    return any and table.concat(t, ",") or nil
+end
+
+-- e.export is the last TSIM-CHAR1 export time; level and gear then are kept for the re-export nudge
 function C.MarkExport()
     local e = C.Save()
     e.export = pc(_G.time) or 0
+    e.exportLevel, e.exportGear = e.level, gearSig()
+end
+
+-- why the last export is stale: "old" (over 7 days), "level" (dinged since), "gear" (other gear worn) | nil (fresh or never)
+function C.Stale(e, nowT)
+    if type(e) ~= "table" or not tonumber(e.export) then return nil end
+    if (nowT or 0) - e.export > 7 * 86400 then return "old" end
+    if tonumber(e.exportLevel) and tonumber(e.level) and e.level > e.exportLevel then return "level" end
+    local g = e.exportGear and gearSig()
+    if g and g ~= e.exportGear then return "gear" end
+end
+
+-- one quiet chat line per session, never in combat (retried when combat ends); option ui.nudge = false turns it off
+local nudged, nudgeDue
+function C.Nudge()
+    local u = _G.TorporSimDB and _G.TorporSimDB.ui
+    if nudged or (type(u) == "table" and u.nudge == false) then return end
+    if _G.InCombatLockdown and _G.InCombatLockdown() then nudgeDue = true; return end
+    nudgeDue = false
+    if not C.Stale(db()[key()], pc(_G.time)) then return end
+    nudged = true
+    print("|cff999999" .. L["Your TorporSim export is old — /tsim to refresh the guild site"] .. "|r")
+    return true
 end
 
 -- "3 d ago" / "5 h ago" / "12 min ago" / "never"
@@ -113,14 +149,16 @@ end
 ---------------------------------------------------------------- events
 if _G.CreateFrame then
     local f, due = _G.CreateFrame("Frame"), false
-    for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED", "CHARACTER_POINTS_CHANGED", "PLAYER_LOGOUT" }) do f:RegisterEvent(e) end
+    for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED", "CHARACTER_POINTS_CHANGED", "PLAYER_LOGOUT",
+        "PLAYER_REGEN_ENABLED" }) do f:RegisterEvent(e) end
     f:SetScript("OnEvent", Guard("Chars.OnEvent", function(_, e)
         if e == "PLAYER_LOGOUT" then return C.Save() end
+        if e == "PLAYER_REGEN_ENABLED" then if nudgeDue then C.Nudge() end; return end
         local T2 = _G.C_Timer
-        if not (T2 and T2.After) then return C.Save() end
+        if not (T2 and T2.After) then C.Save(); return C.Nudge() end
         if due then return end
         due = true
-        T2.After(3, function() due = false; C.Save() end)
+        T2.After(3, Guard("Chars.Save", function() due = false; C.Save(); C.Nudge() end))
     end))
 end
 local U = ns.UI

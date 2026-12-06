@@ -3,6 +3,9 @@
 -- off with their kill time, a run timer, and a loot feed that highlights upgrades. UX inspired by OneForAll by Smoergi.
 -- Lean: outside instances only PLAYER_ENTERING_WORLD / ZONE_CHANGED_NEW_AREA; inside a few boss/loot events (no combat log).
 -- The clock ticks once a second only while the window shows an unfinished run. No frames are made in combat.
+-- A run ends at its last boss or when you leave alive (a corpse run does not end it): a card shows the clear time, bosses,
+-- the drops that were upgrades for you and who got them, what you still miss there, and a recap for the chat box (you press
+-- Enter; nothing is ever sent). TorporSimCharDB.runs keeps the last 10 cards; /tsim run 2 shows the second newest.
 local _, ns = ...
 ns = ns or _G.TorporSim or {}
 _G.TorporSim = ns
@@ -11,7 +14,7 @@ local L = ns.L
 local TR = {}
 ns.Tracker = TR
 
-local RESUME, FEED, PER_BOSS, LINES = 3600, 5, 3, 22
+local RESUME, FEED, PER_BOSS, LINES, KEEP, UPS = 3600, 5, 3, 22, 10, 20
 local INNER = { "ENCOUNTER_END", "BOSS_KILL", "CHAT_MSG_COMBAT_HOSTILE_DEATH", "CHAT_MSG_LOOT" }
 
 local Guard = ns.Guard or function(_, f) return f end
@@ -118,7 +121,10 @@ function TR.Run() return run end
 function TR.Enter()
     local z = TR.CurrentZone()
     if not z then
-        if run then run.last = now() end
+        if run then
+            run.last = now()
+            if not run.finished and not pc(_G.UnitIsDeadOrGhost, "player") then TR.EndRun(run) end -- a ghost is on a corpse run
+        end
         run = nil -- outside: no stale run in the window (char().run keeps it for a resume and the "last run" line)
         TR.SetInside(false)
         return nil
@@ -144,7 +150,10 @@ local function killed(name)
     for _, b in ipairs(TR.Bosses(run.zone)) do
         if b.name == name and not run.kills[b.npc] then
             run.kills[b.npc] = now() - run.t0; run.last = now()
-            if allDead(run) then run.finished = now(); if TR.StopClock then TR.StopClock() end end -- the last boss stops the clock
+            if allDead(run) then -- the last boss stops the clock and ends the run
+                run.finished = now(); if TR.StopClock then TR.StopClock() end
+                TR.EndRun(run)
+            end
             TR.Refresh()
             return true
         end
@@ -165,6 +174,7 @@ function TR.Loot(msg)
     local w = worth(id)
     table.insert(run.loot, 1, { id = id, link = link, who = who, up = w and true or false, pct = w and w.pct })
     while #run.loot > FEED do table.remove(run.loot) end
+    if w then run.ups = run.ups or {}; if #run.ups < UPS then run.ups[#run.ups + 1] = { link = link, who = who, pct = w.pct } end end
     run.last = now()
     TR.Refresh()
 end
@@ -176,11 +186,15 @@ function TR.Clock(sec)
     return string.format("%d:%02d", f(sec / 60), sec % 60)
 end
 
+local function zoneName(z)
+    local inst = ns.Instances and ns.Instances[z]
+    local p = _G.TorporSimDB and _G.TorporSimDB.plan
+    return inst and inst[1] or (p and p.names and p.names.zone and p.names.zone[z]) or ("zone " .. z)
+end
+
 -- "The Deadmines  2:05  1/2" for a run (the clock stops at the last boss or when you left)
 local function summary(r)
-    local inst = ns.Instances and ns.Instances[r.zone]
-    local p = _G.TorporSimDB and _G.TorporSimDB.plan
-    local name = inst and inst[1] or (p and p.names and p.names.zone and p.names.zone[r.zone]) or ("zone " .. r.zone)
+    local name = zoneName(r.zone)
     local bosses = TR.Bosses(r.zone, r.kills)
     local dead = 0
     for _, b in ipairs(bosses) do if b.killed then dead = dead + 1 end end
@@ -305,6 +319,119 @@ function TR.Refresh()
     T.After(0.5, function() due = false; paint() end)
 end
 
+---------------------------------------------------------------- end-of-run card
+local card, cardRec, pendingCard
+local CARD_LINES = 12
+
+-- a run's card record -> TorporSimCharDB.runs (newest first, last KEEP; a resumed run replaces its own card), then shown.
+-- Runs without a kill leave no card.
+function TR.EndRun(r)
+    if type(r) ~= "table" or not r.zone or type(r.kills) ~= "table" or not next(r.kills) then return nil end
+    local bosses = TR.Bosses(r.zone, r.kills)
+    local dead, miss, seen, ups = 0, {}, {}, {}
+    for _, b in ipairs(bosses) do
+        if b.killed then dead = dead + 1 end
+        for _, it in ipairs(b.items) do if it.wanted and not seen[it.id] then seen[it.id] = true; miss[#miss + 1] = it.id end end
+    end
+    for i, u in ipairs(r.ups or {}) do ups[i] = { link = u.link, who = u.who, pct = u.pct } end
+    local rec = { t0 = r.t0, zone = r.zone, name = zoneName(r.zone), secs = math.max(0, (r.finished or now()) - (r.t0 or 0)),
+        dead = dead, total = #bosses, ups = ups, miss = miss }
+    local c = char()
+    local runs = type(c.runs) == "table" and c.runs or {}
+    if type(runs[1]) == "table" and runs[1].t0 == r.t0 then runs[1] = rec else table.insert(runs, 1, rec) end
+    while #runs > KEEP do table.remove(runs) end
+    c.runs = runs
+    TR.ShowCard(1)
+    return rec
+end
+
+-- the card's text lines {text, r, g, b}; pure
+function TR.CardLines(rec)
+    local out = { { string.format("%s  %s  %d/%d", rec.name or "?", TR.Clock(rec.secs), rec.dead or 0, rec.total or 0), 1, 0.82, 0 },
+        { rec.dead == rec.total and L["Cleared"] or L["Left the instance"], 0.7, 0.7, 0.7 } }
+    if #(rec.ups or {}) == 0 then out[#out + 1] = { L["No upgrades dropped for you"], 0.7, 0.7, 0.7 }
+    else
+        out[#out + 1] = { L["Upgrades for you"], 1, 0.82, 0 }
+        for _, u in ipairs(rec.ups) do
+            if #out >= CARD_LINES - 2 then break end
+            out[#out + 1] = { string.format("  %s  %s%s", u.link, u.who or "?", u.pct and string.format("  %+.1f%%", u.pct) or ""), 0.2, 1, 0.2 }
+        end
+    end
+    local miss = rec.miss or {}
+    if #miss == 0 then out[#out + 1] = { L["Nothing on your list is left here"], 0.7, 0.7, 0.7 }
+    else
+        local names = {}
+        for i, id in ipairs(miss) do
+            if i > 3 then names[#names + 1] = string.format(L["+%d more"], #miss - 3); break end
+            names[i] = ns.Panels and ns.Panels.GetItem and ns.Panels.GetItem(id) or ("item " .. id)
+        end
+        out[#out + 1] = { string.format(L["Still missing here: %s"], table.concat(names, ", ")), 1, 1, 1 }
+    end
+    return out
+end
+
+-- one chat line (255 bytes max; links are never cut): "TorporSim: The Deadmines 23:15, 5/5 bosses. Upgrades: [x] (Bob)."
+function TR.Recap(rec)
+    local s = string.format(L["TorporSim: %s %s, %d/%d bosses."], rec.name or "?", TR.Clock(rec.secs), rec.dead or 0, rec.total or 0)
+    local first = true
+    for _, u in ipairs(rec.ups or {}) do
+        local part = (first and (" " .. L["Upgrades:"] .. " ") or ", ") .. u.link .. " (" .. (u.who or "?") .. ")"
+        if #s + #part > 255 then break end
+        s, first = s .. part, false
+    end
+    return s
+end
+
+local function paintCard()
+    if not card or not cardRec then return end
+    local lines = TR.CardLines(cardRec)
+    for i, fs in ipairs(card.lines) do
+        local l = lines[i]
+        if l then fs:SetText(l[1]); fs:SetTextColor(l[2], l[3], l[4]); fs:Show() else fs:Hide() end
+    end
+    card:SetHeight(44 + #lines * 14)
+end
+
+local function makeCard()
+    local f = _G.CreateFrame("Frame", "TorporSimRunCard", _G.UIParent, "BackdropTemplate")
+    f:SetSize(300, 120); f:SetPoint("CENTER", 0, 160); f:SetMovable(true); f:EnableMouse(true); f:SetClampedToScreen(true)
+    f:RegisterForDrag("LeftButton"); f:SetScript("OnDragStart", f.StartMoving); f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    if f.SetBackdrop then f:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } }); f:SetBackdropColor(0, 0, 0, 0.8) end
+    f:SetScript("OnMouseUp", function(self, btn) if btn == "RightButton" then self:Hide() end end)
+    f.lines = {}
+    for i = 1, CARD_LINES do
+        local fs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        fs:SetPoint("TOPLEFT", 8, -8 - (i - 1) * 14); fs:SetWidth(284); fs:SetJustifyH("LEFT"); fs:SetWordWrap(false)
+        f.lines[i] = fs
+    end
+    local b = _G.CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    b:SetSize(110, 20); b:SetPoint("BOTTOMLEFT", 8, 8); b:SetText(L["Recap to chat"])
+    b:SetScript("OnClick", Guard("Tracker.Recap", function()
+        local t = cardRec and TR.Recap(cardRec)
+        -- opens the chat edit box with the line; the player presses Enter (the addon never sends chat)
+        if t and _G.ChatFrame_OpenChat then _G.ChatFrame_OpenChat(t) end
+    end))
+    local x = _G.CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    x:SetSize(60, 20); x:SetPoint("BOTTOMRIGHT", -8, 8); x:SetText(L["Close"])
+    x:SetScript("OnClick", function() f:Hide() end)
+    card = f
+    TR.card = f
+    return f
+end
+
+-- show card `i` (1 = newest) of TorporSimCharDB.runs; in combat it waits for PLAYER_REGEN_ENABLED
+function TR.ShowCard(i)
+    local runs = char().runs
+    local rec = type(runs) == "table" and runs[tonumber(i) or 1]
+    if type(rec) ~= "table" then return nil end
+    cardRec = rec
+    if not _G.CreateFrame then return rec end
+    if inCombat() then pendingCard = true; return rec end
+    if not card then makeCard() end
+    paintCard(); card:Show()
+    return rec
+end
+
 ---------------------------------------------------------------- events
 local ev, inside
 function TR.SetInside(on)
@@ -320,7 +447,10 @@ function TR.OnEvent(e, a1, a2, _, _, a5)
     elseif e == "BOSS_KILL" then killed(a2)
     elseif e == "CHAT_MSG_COMBAT_HOSTILE_DEATH" then local sp, name = scanFmt(a1, DEATH); killed(sp and name)
     elseif e == "CHAT_MSG_LOOT" then TR.Loot(a1)
-    elseif e == "PLAYER_REGEN_ENABLED" and pendingShow then pendingShow = false; TR.Show() end
+    elseif e == "PLAYER_REGEN_ENABLED" then
+        if pendingShow then pendingShow = false; TR.Show() end
+        if pendingCard and cardRec then pendingCard = false; if not card then makeCard() end; paintCard(); card:Show() end
+    end
 end
 
 if _G.CreateFrame then

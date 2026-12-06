@@ -1,4 +1,4 @@
--- TorporSim: CharacterFrame badges + side panel, loot/roll/bag highlight, upgrade notice (spec 3, 5).
+-- TorporSim: CharacterFrame badges + side panel, loot/roll/bag highlight, upgrade notice (spec 3, 5), quest reward picker.
 local _, ns = ...
 ns = ns or _G.TorporSim or {}
 _G.TorporSim = ns
@@ -220,6 +220,84 @@ function O.Scan(prime)
     prev = cur
 end
 
+---------------------------------------------------------------- quest reward picker (marks a choice; never selects one)
+local function inCombat() return _G.InCombatLockdown and _G.InCombatLockdown() end
+local function sellPrice(id)
+    local info = (_G.C_Item and _G.C_Item.GetItemInfo) or _G.GetItemInfo
+    if not info then return nil end
+    local r = { pcall(info, id) } -- sellPrice is GetItemInfo's 11th value
+    return r[1] and tonumber(NS(r[12])) or nil
+end
+
+-- items[i] = {id, price} -> index, "upgrade"|"vendor", gear % | nil. A plan item (highest EP gain) beats a gear upgrade
+-- (Level.lua score: plan Pawn weights, class/armor rules), which beats the highest vendor price.
+function O.QuestPick(items)
+    local best, bk, bv, bpct
+    for i, it in ipairs(items) do
+        local id = it.id
+        local d = id and ns.Wanted and ns.Wanted(id) and ns.Delta and ns.Delta(id)
+        local g = id and ns.Level and ns.Level.UpgradeGain and ns.Level.UpgradeGain(id)
+        local k, v
+        if type(d) == "number" and d > 0 then k, v = 3, d
+        elseif g then k, v = 2, g
+        elseif (it.price or 0) > 0 then k, v = 1, it.price end
+        if k and (not bk or k > bk or (k == bk and v > bv)) then
+            best, bk, bv = i, k, v
+            bpct = g and ns.Level.GearPct and ns.Level.GearPct(g) or nil
+        end
+    end
+    if not best then return nil end
+    return best, bk > 1 and "upgrade" or "vendor", bk > 1 and bpct or nil
+end
+
+local questMarks, tipHooked = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
+local function questButtons(log)
+    local f = _G.QuestInfoRewardsFrame
+    if f and type(f.RewardButtons) == "table" and #f.RewardButtons > 0 then return f.RewardButtons end
+    local out = {}
+    for i = 1, 10 do
+        local b = _G["QuestInfoRewardsFrameQuestInfoItem" .. i] or _G[(log and "QuestLogItem" or "QuestRewardItem") .. i]
+        if not b then break end
+        out[i] = b
+    end
+    return out
+end
+local function questTip(btn)
+    local t, tip = questMarks[btn], _G.GameTooltip
+    if t and tip and pc(tip.IsOwned, tip, btn) ~= false then tip:AddLine(t, 0.2, 1, 0.2); tip:Show() end
+end
+
+-- log: the quest log's choices (else the quest giver's: detail or reward panel)
+function O.RefreshQuest(log)
+    local btns = questButtons(log)
+    for _, b in ipairs(btns) do if questMarks[b] then questMarks[b] = nil; setBorder(b, false) end end
+    if not opt("questReward", true) or inCombat() then return end
+    local num, link = _G.GetNumQuestChoices, _G.GetQuestItemLink
+    if log then num, link = _G.GetNumQuestLogChoices, _G.GetQuestLogItemLink end
+    local n = tonumber((pc(num))) or 0
+    if n < 2 then return end
+    local items = {}
+    for i = 1, n do
+        local id = idOf(pc(link, "choice", i))
+        items[i] = { id = id, price = id and sellPrice(id) }
+    end
+    local best, kind, pct = O.QuestPick(items)
+    if not best then return end
+    local btn
+    for _, b in ipairs(btns) do if b.type == "choice" and pc(b.GetID, b) == best then btn = b end end
+    if not btn and btns[best] and btns[best].type == nil then btn = btns[best] end
+    if not btn then return end
+    if kind == "upgrade" then
+        questMarks[btn] = pct and string.format(L["TorporSim: best for you (%+.1f%%)"], pct) or L["TorporSim: best for you"]
+        setBorder(btn, true, pct and string.format("%+.1f%%", pct) or "+")
+    else
+        questMarks[btn] = L["TorporSim: best vendor value"]
+        setBorder(btn, true, "|TInterface\\MoneyFrame\\UI-GoldIcon:0|t")
+    end
+    if btn.HookScript and not tipHooked[btn] then tipHooked[btn] = true; btn:HookScript("OnEnter", questTip) end
+    return btn
+end
+
 ---------------------------------------------------------------- hooking (PLAYER_LOGIN only)
 local hooked = {}
 function O.Install()
@@ -242,6 +320,23 @@ function O.Install()
                 f:HookScript("OnShow", function(self) O.RefreshRoll(self) end)
             end
         end
+        -- quest rewards: QuestInfo (giver detail/reward and the log), the classic quest log, the reward panel
+        if _G.QuestInfo_Display and not hooked.questInfo then
+            hooked.questInfo = true
+            _G.hooksecurefunc("QuestInfo_Display", Guard("Overlay.QuestInfo", function()
+                local qi = _G.QuestInfoFrame
+                O.RefreshQuest(qi and qi.questLog and true or false)
+            end))
+        end
+        if _G.QuestLog_UpdateQuestDetails and not hooked.questLog then
+            hooked.questLog = true
+            _G.hooksecurefunc("QuestLog_UpdateQuestDetails", Guard("Overlay.QuestLog", function() O.RefreshQuest(true) end))
+        end
+    end
+    local rp = _G.QuestFrameRewardPanel
+    if rp and rp.HookScript and not hooked.questPanel then
+        hooked.questPanel = true
+        rp:HookScript("OnShow", Guard("Overlay.QuestPanel", function() O.RefreshQuest(false) end))
     end
     O.InstallBags() -- no snapshot here: bags are still empty at PLAYER_LOGIN; the first OWNED/BAG_UPDATE_DELAYED scan primes
 end
@@ -257,12 +352,16 @@ function O.OnEvent(event)
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then O.RefreshBadges(); panelRefresh()
     elseif event == "BAG_UPDATE_DELAYED" and not ns.On then O.Scan()
     elseif event == "LOOT_OPENED" then O.RefreshLoot()
-    elseif event == "LOOT_CLOSED" then O.ClearLoot() end
+    elseif event == "LOOT_CLOSED" then O.ClearLoot()
+    elseif event == "QUEST_COMPLETE" then -- after Blizzard has laid out the reward buttons
+        local T = _G.C_Timer
+        if T and T.After then T.After(0, Guard("Overlay.QuestComplete", function() O.RefreshQuest(false) end)) else O.RefreshQuest(false) end
+    end
 end
 
 if _G.CreateFrame then
     local f = _G.CreateFrame("Frame")
-    for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_DELAYED", "LOOT_OPENED", "LOOT_CLOSED" }) do f:RegisterEvent(e) end
+    for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_DELAYED", "LOOT_OPENED", "LOOT_CLOSED", "QUEST_COMPLETE" }) do f:RegisterEvent(e) end
     f:SetScript("OnEvent", Guard("Overlay.OnEvent", function(_, e) O.OnEvent(e) end))
 end
 if ns.On then

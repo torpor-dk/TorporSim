@@ -10,7 +10,7 @@ Every string is `<PREFIX>:` + base64(JSON) + `.` + crc32 of the JSON (hex).
 
 | Command | String | Paste on |
 |---|---|---|
-| `/tsim` | `TSIM-CHAR1` (character, gear, bags, talents, `professions`) | wowsim.torpor.dk Import, aggro.torpor.dk Import |
+| `/tsim` | `TSIM-CHAR1` (character, gear, bags, talents, `professions`, `attune`) | wowsim.torpor.dk Import, aggro.torpor.dk Import |
 | `/tsim raid` | `TSIM-RAID1` (raid/party members in range) | aggro.torpor.dk Import (officers) |
 | `/tsim ah` | `TSIM-AH1` (auction house prices) | aggro.torpor.dk AH scan |
 | `/tsim guild` | `TSIM-GUILD1` (guild roster, offline members included) | aggro.torpor.dk Import (officers) |
@@ -28,8 +28,24 @@ unit; median weighted by quantity; items listed only for bids are left out.
 Open each profession window once (and again after learning recipes). TSIM-CHAR1 then holds
 `professions: [{ "name", "skill", "recipes": [{ "spellId", "itemId" }] }]`.
 
+### Attunements
+`/tsim attune` (tab "Attunements") lists Onyxia, Molten Core, UBRS, Blackwing Lair, Scholomance, Stratholme, Dire Maul and
+Naxxramas with your step and the next quest. TSIM-CHAR1 holds `attune: { "<chain>": { "done", "step", "of", "next"? } }`; chain ids
+`onyxia`, `mc`, `ubrs`, `bwl`, `scholo`, `strat`, `dm`, `naxx`. `step` = steps done of `of` (your faction's chain; a key-only chain
+has 1); `next` = the quest id of the first step not done. Done = the last quest done or the key item carried (bank and keyring
+included). No `attune` when the client cannot tell completed quests. Zul'Gurub and Ahn'Qiraj have no attunement quests.
+
 ### Guild roster
 `/tsim guild` reads the guild roster (offline members included; the "show offline" setting is put back) and shows a `TSIM-GUILD1`
 string. JSON: `{ "v": 1, "guild": { "name", "region", "realm", "realmName", "faction" }, "exportedAt", "part", "parts",
 "ranks": [{ "index", "name" }], "members": [{ "name", "surname", "rank", "class", "level", "online" | "lastOnline" }] }`; rank index 0 is the
 guild master. More than 1000 members come in parts: `/tsim guild 2` shows part 2.
+
+## In game
+- **Quest rewards:** the best choice gets a green border and a tooltip line: "best for you (+x%)" for an upgrade by your plan
+  and class, else "best vendor value". You still pick the reward yourself. Turn it off with "Mark best quest reward".
+- **Re-export nudge:** one grey chat line per session, never in combat, when your last `/tsim` export is over 7 days old or
+  you dinged or changed gear since. Turn it off with "Old export reminder".
+- **End-of-run card:** after the last boss or when you leave the instance alive, the dungeon tracker shows clear time,
+  bosses, upgrade drops (and who got them) and what you still miss there. "Recap to chat" fills the chat box; press Enter to
+  send it. `/tsim run` shows the last card, `/tsim run 2` the one before (10 kept per character).

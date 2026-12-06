@@ -1,5 +1,25 @@
 # TorporSim changelog
 
+## 4.5.0 (2026-12-06)
+- Attunements tab (`/tsim attune`): Onyxia (Drakefire Amulet), Molten Core, UBRS (Seal of Ascension), Blackwing Lair, Scholomance
+  (Skeleton Key), Stratholme (Key to the City), Dire Maul (Crescent Key) and Naxxramas, each with your step and the next quest.
+  Read from completed quests (`C_QuestLog.IsQuestFlaggedCompleted`) and key items (bags, bank, keyring). Quest ids from
+  OneForAll's QuestieDB Forever data (GPL-3). `TSIM-CHAR1` gains `attune: { <chain>: { done, step, of, next? } }` for the guild
+  site's Raids page. `/tsim probe` shows the quest API, the attune export and quest ids the client has no title for.
+
+## 4.4.0 (2026-12-06)
+- Quest reward picker: when a quest offers a choice (quest giver and quest log), the best one gets a green border and a
+  tooltip line. A plan item or gear upgrade (plan Pawn weights, class and armor rules) shows "TorporSim: best for you (+x%)";
+  when none is an upgrade, the highest vendor price shows "TorporSim: best vendor value". The addon never selects a reward.
+  Setting: "Mark best quest reward".
+- Re-export nudge: one quiet chat line per session (never in combat) when your last `TSIM-CHAR1` export is over 7 days old,
+  or you dinged or changed gear since: "Your TorporSim export is old — /tsim to refresh the guild site". The export saves
+  its time, level and gear per character. Setting: "Old export reminder".
+- End-of-run card in the dungeon tracker: when the last boss dies or you leave the instance alive, a card shows the clear
+  time, bosses killed, the drops that were upgrades for you and who got them, and what on your list is still missing there.
+  "Recap to chat" puts a one-line recap in the chat box; you press Enter. The last 10 cards are kept per character:
+  `/tsim run` shows the newest, `/tsim run 2` the one before.
+
 ## 4.3.0 (2026-12-06)
 - `/tsim guild`: the guild roster for aggro.torpor.dk as `TSIM-GUILD1` (same base64 + CRC envelope). Asks the server for a fresh
   roster, shows offline members for the read and puts the "show offline" setting back. Per member: first name, surname, rank index,

@@ -358,6 +358,7 @@ function ns.BuildExport(opts)
         weaponEnchant = safe(collect_weapon_enchant, nil),
         torpor = { manaLog = safe(collect_manalog, {}), furyvein = safe(collect_furyvein, nil) },
         professions = safe(function() return ns.Professions and ns.Professions.Export() end, nil), -- Professions.lua
+        attune = safe(function() return ns.Attune and ns.Attune.Export() end, nil), -- Attune.lua
     }
     local list = safe(collect_bags, {})
     for _, link in ipairs(opts.items or {}) do

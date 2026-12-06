@@ -9,7 +9,7 @@ ns.L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
 local L = ns.L
 
 local DEFAULTS = { tab = "gear", onlyUpgrades = true, hideOwned = false, paperdoll = true, bags = false,
-  tip = "on", minimap = true, dirty = false }
+  tip = "on", minimap = true, dirty = false, questReward = true, nudge = true }
 -- fills missing ui keys (ns.Migrate does the same on ADDON_LOADED; this covers tests and late callers)
 local function ui()
   TorporSimDB = TorporSimDB or {}
@@ -29,7 +29,7 @@ local function inCombat() return InCombatLockdown and InCombatLockdown() end
 local function fire(e) if ns.Fire then ns.Fire(e) end end
 
 -- default tab order; "liste": the drop-list tab key, kept for saved ui.tab. "io" (Import/Export + options) is always shown, last.
-local ORDER = { level = 1, bis = 2, gear = 3, ["liste"] = 4, chars = 5, talents = 6, io = 99 }
+local ORDER = { level = 1, bis = 2, gear = 3, ["liste"] = 4, chars = 5, talents = 6, attune = 7, io = 99 }
 local tabs = {}       -- key -> {label, build, refresh, pane, built}
 local tabBtns = {}    -- index -> button
 local current         -- selected tab key
@@ -201,6 +201,8 @@ local function buildIO(pane)
   UI.optPaper = opt("paperdoll", L["Show on character sheet"], 0, 28)
   UI.optBags = opt("bags", L["Mark in bags"], 190, 28)
   UI.optMap = opt("minimap", L["Show minimap button"], 360, 28, toggleMinimap)
+  UI.optQuest = opt("questReward", L["Mark best quest reward"], 180, 56)
+  UI.optNudge = opt("nudge", L["Old export reminder"], 340, 56)
   local tl = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   tl:SetPoint("BOTTOMLEFT", 4, 8); tl:SetText(L["Tooltip:"])
   local tipBtns, prev = {}, nil
@@ -219,6 +221,7 @@ local function buildIO(pane)
   UI.ioRefresh = function()
     local uu = ui()
     UI.optPaper:SetChecked(uu.paperdoll); UI.optBags:SetChecked(uu.bags); UI.optMap:SetChecked(uu.minimap ~= false)
+    UI.optQuest:SetChecked(uu.questReward ~= false); UI.optNudge:SetChecked(uu.nudge ~= false)
     for _, t in ipairs(tipBtns) do t[2]:SetEnabled(t[1] ~= uu.tip) end
     pawnText = (plan() and plan().pawn) or ""; pb:SetText(pawnText)
     local log = ns.Track and ns.Track.Log and ns.Track.Log() or {}
@@ -470,7 +473,8 @@ end
 local APIS = {"UnitPower", "UnitPowerMax", "GetTalentInfo", "GetInventoryItemLink", "GetItemInfo",
   "GetSpellBonusDamage", "GetCombatRating", "GetCritChance", "GetSpellCritChance", "C_Item", "FuryveinJackpotDB",
   "TooltipDataProcessor", "Item", "LootFrame_Update", "ContainerFrame_Update", "GroupLootFrame1", "CharacterFrame", "Minimap",
-  "C_AuctionHouse", "QueryAuctionItems", "GetTradeSkillRecipeLink", "GetTradeSkillItemLink", "GetCraftItemLink", "GetCraftRecipeLink"}
+  "C_AuctionHouse", "QueryAuctionItems", "GetTradeSkillRecipeLink", "GetTradeSkillItemLink", "GetCraftItemLink", "GetCraftRecipeLink",
+  "C_QuestLog", "IsQuestFlaggedCompleted", "GetItemCount", "UnitFactionGroup"}
 local TEMPLATES = { {"Button", "CharacterFrameTabButtonTemplate"}, {"Button", "PanelTabButtonTemplate"},
   {"EditBox", "SearchBoxTemplate"}, {"Frame", "BasicFrameTemplateWithInset"} }
 local tplState = {}  -- template -> "ok"/"missing"; probed once, so /tsim probe never leaks frames
@@ -500,6 +504,13 @@ function UI.Probe()
     local ok, j = pcall(function() return ns.Json.encode(ns.Identity("player")) end)
     t[#t + 1] = "export identity: " .. (ok and j or tostring(j))
   end
+  t[#t + 1] = "C_QuestLog.IsQuestFlaggedCompleted: " .. type(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted)
+  if ns.Attune and ns.Json then
+    local ok, j = pcall(function() return ns.Json.encode(ns.Attune.Export() or {}) end)
+    t[#t + 1] = "attune: " .. (ok and j or tostring(j))
+    local ok2, u = pcall(ns.Attune.Untitled)
+    t[#t + 1] = "attune quest ids without a title here: " .. (not ok2 and tostring(u) or u and (#u == 0 and "none" or table.concat(u, ",")) or "no title API")
+  end
   for _, x in ipairs(TEMPLATES) do t[#t + 1] = x[2] .. ": " .. (function()
     tplState[x[2]] = tplState[x[2]] or (pcall(CreateFrame, x[1], nil, UIParent, x[2]) and "ok" or "missing")
     return tplState[x[2]]
@@ -515,7 +526,9 @@ local HELP = {
   "/tsim guild – guild roster with offline members for aggro.torpor.dk (TSIM-GUILD1); /tsim guild 2 – part 2",
   "/tsim import – paste a plan string (TSIM-PLAN1); /tsim list – drop list; /tsim gear – Sim plan tab",
   "/tsim upgrades – Gear Planner; /tsim bis – BiS lists; /tsim chars – your characters; /tsim talents – talents",
-  "/tsim tracker – dungeon tracker; /tsim tabs – reset hidden/moved tabs; /tsim scale 0.9 – window size (Ctrl+wheel)",
+  "/tsim attune – attunements and keys",
+  "/tsim tracker – dungeon tracker; /tsim run – last end-of-run card (/tsim run 2 – the one before; last 10 kept)",
+  "/tsim tabs – reset hidden/moved tabs; /tsim scale 0.9 – window size (Ctrl+wheel)",
   "/tsim show – show/hide the window",
   "/tsim minimap – show/hide the minimap button; /tsim probe – check client APIs",
   "/tsim <itemlink> – export with that item; /tsim help – this help",
@@ -543,8 +556,14 @@ function UI.Slash(msg)
   if gd then if ns.Guild then return ns.Guild.Command(gd) end; return print(L["Not loaded"]) end
   if msg == "raid" then if ns.Raid then return ns.Raid.Start() end; return print(L["TorporSim: raid export is not loaded"]) end
   if msg == "import" then return UI.ShowImport() end
-  if msg == "bis" or msg == "chars" or msg == "talents" then return openOr(msg, function() return L["Not loaded"] end) end
+  if msg == "bis" or msg == "chars" or msg == "talents" or msg == "attune" then return openOr(msg, function() return L["Not loaded"] end) end
   if msg == "tracker" then if ns.Tracker then return ns.Tracker.Toggle() end; return print(L["Not loaded"]) end
+  local rn = msg == "run" and "1" or msg:match("^run%s+(%d+)$")
+  if rn then
+    if not ns.Tracker then return print(L["Not loaded"]) end
+    if not ns.Tracker.ShowCard(tonumber(rn)) then print(L["TorporSim: no run card yet"]) end
+    return
+  end
   if msg == "tabs" then return UI.ResetTabs() end
   local sc = msg == "scale" and "" or msg:match("^scale%s+(.+)$")
   if sc then

@@ -9,7 +9,7 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public 
 Third-party material
 ====================
 
-OneForAll by Smoergi (GPL-3.0-or-later) - Data.lua
+OneForAll by Smoergi (GPL-3.0-or-later) - Data.lua, Attune.lua
   Copyright (C) 2026 Smoergi. OneForAll is free software: you can redistribute it and/or modify it under the terms of the GNU
   General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option)
   any later version. It is distributed WITHOUT ANY WARRANTY (see LICENSE).
@@ -19,6 +19,8 @@ OneForAll by Smoergi (GPL-3.0-or-later) - Data.lua
   - Data/Dungeons/*.lua: per dungeon the bosses in encounter order, their names and npc ids, their loot (joined to the item
     table's items) and dungeon quest rewards. Data.lua's ns.Instances boss order and the "Dungeon – Boss" source texts.
     Lines OneForAll marks as taken from the addon "Dungeon Journal" (licence not stated) are skipped.
+  - Attune.lua (copied by hand): the quest ids, quest names and key item ids of the attunement and key chains from
+    Data/RaidAttunements.lua, Data/DungeonKeys.lua, Data/Dungeons/*.lua and Data/QuestPins.lua.
   Not used: OneForAll's code, art, textures, maps (Forever Simple World Map, All Rights Reserved) and texts.
   OneForAll's quest data is generated from QuestieDB Forever, derived from Questie (https://github.com/Questie/questiedb,
   https://github.com/Questie/Questie), GNU General Public License v3.0. Its dungeon facts (boss names, npc ids, loot) come
