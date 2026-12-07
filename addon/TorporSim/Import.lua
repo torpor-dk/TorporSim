@@ -125,8 +125,13 @@ local function num(v) return type(v) == "number" and v == v and v > -math.huge a
 local function uint(v) return num(v) and v >= 0 and v == math.floor(v) and v or nil end -- ids: finite whole numbers
 local function pint(v) return uint(v) and v > 0 and v or nil end -- item ids, levels: also > 0
 local function str(v, max) return type(v) == "string" and v:sub(1, max) or nil end
--- shown text: "|" in pasted names would render as a WoW escape sequence
-local function shown(v, max) v = str(v, max); return v and (v:gsub("|", "||")) end
+-- shown text: "|" in pasted names would render as a WoW escape sequence; punctuation the game fonts cannot draw (dashes, curly
+-- quotes, arrows) becomes ASCII (Theme.lua ns.Plain)
+local function shown(v, max)
+    v = str(v, max)
+    if v and ns.Plain then v = ns.Plain(v) end
+    return v and (v:gsub("|", "||"))
+end
 
 -- Rebuild a bounded, type-checked plan from decoded JSON.
 local function clean(p)
@@ -154,7 +159,9 @@ local function clean(p)
             local l = {}
             for i = 1, math.min(#list, CAPS.top) do
                 local e = list[i]
-                if type(e) == "table" and pint(e[1]) then l[#l + 1] = { e[1], num(e[2]) or 0, pint(e[3]) } end -- e[3] = reqLvl of a "soon" item
+                if type(e) == "table" and pint(e[1]) then -- e[3] = reqLvl of a "soon" item (nil/0: none); e[4] = two-hander flag
+                    l[#l + 1] = { e[1], num(e[2]) or 0, pint(e[3]), (e[4] == true or e[4] == 1) or nil }
+                end
             end
             out.top[k:sub(1, 24)] = l; n = n + 1
         end

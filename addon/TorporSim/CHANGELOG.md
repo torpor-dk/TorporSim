@@ -1,5 +1,33 @@
 # TorporSim changelog
 
+## 4.9.0 (2026-12-07)
+- New "Where next" page (first in the list), like "Where should I go next?" on aggro.torpor.dk: the dungeons that bring
+  your plan the most, the best questing zones for your level right now (level range, the quest hub to start from, why;
+  updates when you level up), and the BoEs and world drops still on your list.
+- New look that matches aggro.torpor.dk: a dark window with gold Cinzel headings and crimson for what is active. The cramped
+  row of tabs at the bottom is now a list of pages on the left, each with a live count (upgrades, items still to get, BiS
+  progress, characters, attunements done, open orders). "Pages" in the title bar still lets you hide and reorder them. The
+  window is larger by default and everything stretches when you resize it.
+- No more boxes instead of arrows and dashes: every text uses characters the game font can draw.
+- The header no longer says "imported ?" and the footer no longer says "Data from ?" when the plan has no date.
+- Items from quests, vendors, crafting, reputation and world drops show where they come from ("Quest: Thicker Than Water
+  (lvl 54)", "Vendor: ...", "Crafted: Leatherworking", "World drop (BoE)", "PvP: Warsong Gulch (Silverwing Sentinels)")
+  instead of "zone 0 - npc 0". Horde-only vendors are left out.
+- Drop list redesigned in three parts: dungeons and raids (with progress bars), quests and other sources, and BoEs and world
+  drops (BoEs first, with the price from your last auction house scan). Clean rows with icon, name in quality colour, slot,
+  gain and a tick when you own it; the rank is in the tooltip.
+- Two-handed weapons: a two-hander's upgrade is measured against your main hand and off hand together, and an off-hand no
+  longer claims to be an upgrade while you wield a two-hander. Two-handers get a small "2H" tag.
+- Talents: your three talent trees are drawn with icons and points. With a recommended build (from the plan, or pasted) the
+  talents you still need are marked and a line tells you the next talent to take. The raw talent strings moved to "Advanced".
+- Characters: explains what it is for, has column headers, class colours, a Forget button and an "Export now" button. No
+  stray "-" after names when the realm is unknown.
+- Attunements: step texts no longer run into the coordinates. "Way" uses the game's own map pin and arrow (TomTom only if the
+  pin is not available); picking several steps queues them, and the pin moves on as you reach each one.
+- Gear Planner: longer item names, "Now" and "Upgrade" columns with an arrow between them.
+- Orders: the intro text no longer hides under the "Paste orders" button.
+- Import/Export: options grouped under small headings; the active tooltip choice is highlighted.
+
 ## 4.8.0 (2026-12-06)
 - Pay COD for guild orders (`Orders.lua`): `/tsim order` pastes one or more `TSIM-ORDER1` strings from aggro.torpor.dk → Orders
   (kept per character, `TorporSimCharDB.orders`); a new Orders tab lists each order's lines, what is left, what was paid and who

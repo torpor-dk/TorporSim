@@ -84,12 +84,13 @@ function C.MarkExport(json)
     e.exportLevel, e.exportGear = e.level, gearSig()
 end
 
--- why the last export is stale: "old" (over 7 days), "level" (dinged since), "gear" (other gear worn) | nil (fresh or never)
-function C.Stale(e, nowT)
+-- why the last export is stale: "old" (over 7 days), "level" (dinged since), "gear" (other gear worn) | nil (fresh or never).
+-- noGear: skip the gear check (another character's row: the worn gear read here is this character's)
+function C.Stale(e, nowT, noGear)
     if type(e) ~= "table" or not tonumber(e.export) then return nil end
     if (nowT or 0) - e.export > 7 * 86400 then return "old" end
     if tonumber(e.exportLevel) and tonumber(e.level) and e.level > e.exportLevel then return "level" end
-    local g = e.exportGear and gearSig()
+    local g = not noGear and e.exportGear and gearSig()
     if g and g ~= e.exportGear then return "gear" end
 end
 
@@ -102,7 +103,7 @@ function C.Nudge()
     nudgeDue = false
     if not C.Stale(db()[key()], pc(_G.time)) then return end
     nudged = true
-    print("|cff999999" .. L["Your TorporSim export is old — /tsim to refresh the guild site"] .. "|r")
+    print("|cff999999" .. L["Your TorporSim export is old - /tsim to refresh the guild site"] .. "|r")
     return true
 end
 
@@ -128,15 +129,74 @@ end
 
 function C.Forget(k) if k ~= key() then db()[k] = nil end end
 
+-- "Name-Realm" for display: no trailing "-" or "?" when the realm came back empty or odd (Forever realms can); key: the db key,
+-- used when the entry has no name
+local function clean(v) v = type(v) == "string" and v:gsub("^%s+", ""):gsub("%s+$", "") or ""; return (v == "?" and "" or v) end
+function C.DisplayName(e, k)
+    e = type(e) == "table" and e or {}
+    local name, realm = clean(e.name), clean(e.realm)
+    if name == "" then
+        local kn, kr = tostring(k or ""):match("^(.-)%-([^%-]*)$")
+        name, realm = clean(kn or k), realm ~= "" and realm or clean(kr)
+    end
+    if name == "" then name = L["unknown"] end
+    return realm ~= "" and (name .. "-" .. realm) or name, name, realm
+end
+
+-- "shaman-enhancement" / "Enhancement" / "?" -> "Enhancement" / ""
+function C.SpecLabel(spec)
+    spec = clean(spec):gsub("^%a+%-", "")
+    return (spec:gsub("^%l", string.upper))
+end
+
+local STALE = { old = "over a week old", level = "level up since", gear = "new gear since" }
+-- the "Last export" cell: "3 d ago" | "never" | "9 d ago - over a week old" (stale; gold)
+function C.ExportCell(e, nowT, mine)
+    if type(e) ~= "table" or not tonumber(e.export) then return L["never"], nil end
+    local why = C.Stale(e, nowT, not mine)
+    return C.Ago(e.export, nowT) .. (why and (" - " .. L[STALE[why]]) or ""), why
+end
+
 ---------------------------------------------------------------- tab
+local TH = ns.Theme
 local T = { rows = {} }
+-- columns from the right edge of a row: { key, header, width }; Character takes what is left
+local COLS = { { "forget", "", 52 }, { "export", "Last export", 150 }, { "ilvl", "Item level", 58 }, { "level", "Level", 38 },
+    { "spec", "Spec", 96 } }
+local function columns(row, make)
+    local x = -4
+    local out = {}
+    for _, c in ipairs(COLS) do
+        if c[1] ~= "forget" then
+            local fs = make(c)
+            fs:SetPoint("RIGHT", row, "RIGHT", x, 0); fs:SetWidth(c[3] - 6); fs:SetJustifyH("LEFT"); fs:SetWordWrap(false)
+            out[c[1]] = fs
+        end
+        x = x - c[3]
+    end
+    local name = make({ "name", "Character" })
+    name:SetPoint("LEFT", row, "LEFT", 6, 0); name:SetPoint("RIGHT", row, "RIGHT", x - 4, 0); name:SetJustifyH("LEFT")
+    name:SetWordWrap(false)
+    out.name = name
+    return out
+end
+
 local function render(b, i)
     local r = T.rows[i]
     local e = r.e
-    local cls = (e.class or ""):gsub("^%l", string.upper)
-    b.text:SetText(string.format("%s  |cffaaaaaa%s %d %s|r", r.key, e.spec or "", e.level or 0, cls))
-    b.right:SetText(string.format(L["ilvl %s · exported %s"], e.ilvl and string.format("%.1f", e.ilvl) or "?", C.Ago(e.export)))
-    b.key = r.key
+    local nowT = pc(_G.time)
+    local mine = r.key == key()
+    local full, name, realm = C.DisplayName(e, r.key)
+    local cc = TH.ClassColor(e.class)
+    b.c.name:SetText("|cff" .. cc.hex .. name .. "|r" .. (realm ~= "" and TH.Hex("muted", "-" .. realm) or "")
+        .. (mine and TH.Hex("muted", " " .. L["(this one)"]) or ""))
+    b.c.spec:SetText(C.SpecLabel(e.spec))
+    b.c.level:SetText(TH.Hex("gold", tonumber(e.level) and tostring(e.level) or "-"))
+    b.c.ilvl:SetText(TH.Hex("gold", tonumber(e.ilvl) and string.format("%.1f", e.ilvl) or "-"))
+    local cell, why = C.ExportCell(e, nowT, mine)
+    b.c.export:SetText(why and TH.Hex("gold", cell) or TH.Hex("muted", cell))
+    b.key, b.full = r.key, full
+    if mine then b.forget:Hide() else b.forget:Show() end
 end
 
 function C.TabRefresh()
@@ -144,20 +204,50 @@ function C.TabRefresh()
     C.Save()
     T.rows = C.Rows()
     T.list.update(#T.rows)
+    if #T.rows == 0 then T.empty:Show() else T.empty:Hide() end
+end
+
+local function forget(k)
+    C.Forget(k); C.TabRefresh()
+    if ns.UI and ns.UI.updateCounts then ns.UI.updateCounts() end
 end
 
 local function build(pane)
-    local h = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    h:SetPoint("TOPLEFT", 4, -4); h:SetText(L["Every character that ran TorporSim. Right-click a row to forget it."])
-    T.list = ns.Panels.NewList(pane, "TorporSimCharsScroll", 14, 20, function(p)
+    local t = TH.Heading(pane, L["Your characters"], 14); t:SetPoint("TOPLEFT", 2, -2)
+    local ex = TH.Button(pane, L["Export now"], 110, function()
+        local U = ns.UI
+        if U and U.Show and U.ExportString then U.Show(U.ExportString(), L["Export to wowsim.torpor.dk"]) end
+    end, true)
+    ex:SetPoint("TOPRIGHT", 0, 0)
+    ex.tip = L["Export this character now and copy the string to wowsim.torpor.dk"]
+    local d = TH.Text(pane, L["The last export (gear, spec, level) of every character of yours that ran TorporSim, so the guild site and the addon know your alts. /tsim all exports all of them at once."], TH.C.muted)
+    d:SetPoint("TOPLEFT", 2, -26); d:SetPoint("RIGHT", pane, "RIGHT", 0, 0)
+    -- column headers
+    local head = _G.CreateFrame("Frame", nil, pane)
+    head:SetHeight(16); head:SetPoint("TOPLEFT", 0, -56); head:SetPoint("RIGHT", pane, "RIGHT", -22, 0)
+    columns(head, function(c) return TH.Text(head, L[c[2]], TH.C.muted) end)
+    local rule = TH.Fill(pane, TH.C.border); rule:SetHeight(1)
+    rule:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, 0); rule:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", 0, 0)
+    T.empty = TH.Text(pane, L["No characters yet: export one with /tsim and it shows up here."], TH.C.muted, true)
+    T.empty:SetPoint("TOPLEFT", 6, -80); T.empty:Hide()
+    T.list = ns.Panels.NewList(pane, "TorporSimCharsScroll", 12, 20, function(p)
         local b = _G.CreateFrame("Button", nil, p)
         b:SetHeight(20); b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
-        b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); b.text:SetPoint("LEFT", 4, 0); b.text:SetJustifyH("LEFT")
-        b.right = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); b.right:SetPoint("RIGHT", -4, 0); b.right:SetJustifyH("RIGHT")
-        b:SetScript("OnClick", function(self, btn) if btn == "RightButton" then C.Forget(self.key); C.TabRefresh() end end)
+        local hl = TH.Fill(b, { 1, 1, 1, 0.06 }, "HIGHLIGHT"); hl:SetAllPoints()
+        b.c = columns(b, function() return TH.Text(b, "") end)
+        b.forget = TH.Button(b, L["Forget"], 48, function(self) forget(self:GetParent().key) end, false, 16)
+        b.forget:SetPoint("RIGHT", -2, 0)
+        b.forget.tip = L["Forget this character (it comes back when it runs TorporSim again)"]
+        b:SetScript("OnClick", function(self, btn) if btn == "RightButton" then forget(self.key) end end)
+        b:SetScript("OnEnter", function(self)
+            local G = _G.GameTooltip
+            if not (G and self.full) then return end
+            G:SetOwner(self, "ANCHOR_RIGHT"); G:AddLine(self.full, 1, 1, 1)
+            G:AddLine(L["Right-click or Forget: remove from the list"], 0.6, 0.63, 0.68); G:Show()
+        end)
+        b:SetScript("OnLeave", function() if _G.GameTooltip then _G.GameTooltip:Hide() end end)
         return b
-    end, render, 0, -24, 552)
+    end, render, 0, -76, 524).fill(22, 0)
 end
 
 ---------------------------------------------------------------- events
@@ -176,4 +266,6 @@ if _G.CreateFrame then
     end))
 end
 local U = ns.UI
-if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("chars", L["Characters"], build, C.TabRefresh) end
+if U and U.AddTab and ns.Panels and ns.Panels.NewList then
+    U.AddTab("chars", L["Characters"], build, C.TabRefresh, function() return #C.Rows() end)
+end

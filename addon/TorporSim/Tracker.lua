@@ -88,7 +88,7 @@ function TR.Bosses(z, kills)
         if d[2] == z and d[3] and d[3] > 0 then
             local e = byNpc[d[3]]
             if not e then
-                local n = p.names and p.names.npc and p.names.npc[d[3]] or ("npc " .. d[3])
+                local n = p.names and p.names.npc and p.names.npc[d[3]] or L["Unknown boss"]
                 e = { npc = d[3], name = n, ids = {} }; out[#out + 1] = e; byNpc[d[3]] = e
             end
             e.ids[#e.ids + 1] = d[1]
@@ -189,7 +189,7 @@ end
 local function zoneName(z)
     local inst = ns.Instances and ns.Instances[z]
     local p = _G.TorporSimDB and _G.TorporSimDB.plan
-    return inst and inst[1] or (p and p.names and p.names.zone and p.names.zone[z]) or ("zone " .. z)
+    return inst and inst[1] or (p and p.names and p.names.zone and p.names.zone[z]) or L["Unknown dungeon"]
 end
 
 -- "The Deadmines  2:05  1/2" for a run (the clock stops at the last boss or when you left)

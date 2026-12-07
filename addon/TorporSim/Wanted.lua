@@ -15,7 +15,7 @@ local function plan() return _G.TorporSimDB and _G.TorporSimDB.plan end
 -- id->name from the plan (ns.Names set by ImportPlan; the saved plan.names survives /reload); falls back to ids.
 local function nm(kind, id)
     local p = plan()
-    return (ns.Names and ns.Names[kind] and ns.Names[kind][id]) or (p and p.names and p.names[kind] and p.names[kind][id]) or (kind .. " " .. id)
+    return (ns.Names and ns.Names[kind] and ns.Names[kind][id]) or (p and p.names and p.names[kind] and p.names[kind][id]) or L["Unknown"]
 end
 local function zname(id) return nm("zone", id) end
 local function nname(id) return nm("npc", id) end
@@ -76,11 +76,34 @@ end
 -- ids equipped, in bags or in the bank cache. Every API call under pcall.
 function ns.OwnedItems() return state().own end
 
+-- ---- where an item comes from when it is not an instance boss drop ----
+-- The plan sends quest, vendor, crafted, reputation and world-drop sources as drops with zone 0 (and npc 0). Their text comes
+-- from the item table (Data.lua, the Gear Planner's "Quest: Thicker Than Water (lvl 54)"); the kind from its prefix.
+local KIND_OF_PREFIX = { Quest = "quest", Vendor = "vendor", Crafted = "crafted", Reputation = "rep", PvP = "pvp" }
+ns.SourceKinds = { "quest", "vendor", "crafted", "rep", "pvp", "drop", "world", "unknown" } -- display order
+ns.SourceKindLabel = { quest = "Quests", vendor = "Vendors", crafted = "Crafted", rep = "Reputation", pvp = "PvP",
+    drop = "Other drops", world = "World drops", unknown = "Source unknown" }
+-- kind, text for an item: text = the item table's source text (nil when it has none)
+function ns.SourceKind(itemId)
+    local LV = ns.Level
+    local rec = LV and LV.DB and itemId and LV.DB()[itemId]
+    local text = rec and type(rec.src) == "string" and rec.src ~= "" and rec.src or nil
+    if not text then return "unknown", nil end
+    local pre = text:match("^(%a+)")
+    if KIND_OF_PREFIX[pre] then return KIND_OF_PREFIX[pre], text end
+    if text:find("^World drop") then return "world", text end
+    if text:find(" - ", 1, true) then return "drop", text end
+    return "unknown", text
+end
+-- a plan drop entry that is not a boss in an instance (zone 0)
+local function offInstance(d) return (d[2] or 0) == 0 end
+ns.OffInstance = offInstance
+
 -- ---- index ----
 local idx
 local function build()
     local p = plan()
-    idx = { plan = p, byItem = {}, dropByItem = {}, zones = {} }
+    idx = { plan = p, byItem = {}, dropByItem = {}, zones = {}, twoHand = {} }
     if not p then return idx end
     local slots = {}
     for s in pairs(p.top or {}) do slots[#slots + 1] = s end
@@ -90,17 +113,29 @@ local function build()
             local l = idx.byItem[e[1]] or {}
             idx.byItem[e[1]] = l
             l[#l + 1] = { slot = s, rank = rank, ep = e[2], soon = e[3] }
+            if e[4] then idx.twoHand[e[1]] = true end
         end
     end
-    local zi, bi = {}, {}
+    local zi, bi, oseen = {}, {}, {}
+    idx.other = {} -- off-instance items in plan order: {id, kind, text}
     for _, d in ipairs(p.drops or {}) do
-        if not idx.dropByItem[d[1]] then idx.dropByItem[d[1]] = d end
-        local z = zi[d[2]]
-        if not z then z = { zone = d[2], name = zname(d[2]), bosses = {} }; zi[d[2]] = z; idx.zones[#idx.zones + 1] = z end
-        local key = d[2] .. ":" .. d[3]
-        local b = bi[key]
-        if not b then b = { npc = d[3], name = nname(d[3]), items = {} }; bi[key] = b; z.bosses[#z.bosses + 1] = b end
-        b.items[#b.items + 1] = d
+        if not idx.dropByItem[d[1]] or (offInstance(idx.dropByItem[d[1]]) and not offInstance(d)) then idx.dropByItem[d[1]] = d end
+    end
+    for _, d in ipairs(p.drops or {}) do
+        if offInstance(d) then -- listed apart only when the item has no instance source at all
+            if not oseen[d[1]] and offInstance(idx.dropByItem[d[1]]) then
+                oseen[d[1]] = true
+                local k, t = ns.SourceKind(d[1])
+                idx.other[#idx.other + 1] = { id = d[1], kind = k, text = t }
+            end
+        else
+            local z = zi[d[2]]
+            if not z then z = { zone = d[2], name = zname(d[2]), bosses = {} }; zi[d[2]] = z; idx.zones[#idx.zones + 1] = z end
+            local key = d[2] .. ":" .. d[3]
+            local b = bi[key]
+            if not b then b = { npc = d[3], name = nname(d[3]), items = {} }; bi[key] = b; z.bosses[#z.bosses + 1] = b end
+            b.items[#b.items + 1] = d
+        end
     end
     return idx
 end
@@ -110,10 +145,42 @@ local function getIdx()
     return build()
 end
 
+-- ---- two-handers ----
+-- a two-hander replaces main hand and off hand together. The plan flags them (top entry 4th field); old plans without the flag
+-- fall back to the client's equip location (GetItemInfoInstant works for uncached items).
+local function isTwoHand(id)
+    if not id then return false end
+    if getIdx().twoHand[id] then return true end
+    local f = (_G.C_Item and _G.C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
+    if not f then return false end
+    local ok, _, _, _, loc = pcall(f, id)
+    return ok and loc == "INVTYPE_2HWEAPON"
+end
+ns.IsTwoHand = isTwoHand
+
+local function epIn(slot, id)
+    local p = plan()
+    for _, e in ipairs(p and p.top[tostring(slot)] or {}) do if e[1] == id then return e[2] end end
+end
+
 -- ---- EP delta ----
--- ep of the equipped item(s) the candidate for `slot` replaces: weaker of the pair for rings/trinkets.
--- returns ep, or nil + "unlisted" when an equipped item is not in the slot's top list.
-local function baseEp(slot, st)
+-- ep of the equipped item(s) the candidate for `slot` replaces: weaker of the pair for rings/trinkets; main hand + off hand
+-- for a two-hander (twoHand). Returns ep, or nil + "unlisted" when an equipped item is not in its slot's top list, or nil + "2h"
+-- for an off-hand candidate while a two-hander is worn (it would not replace anything on its own).
+local function baseEp(slot, st, twoHand)
+    if slot == 17 and isTwoHand(st.eq[16]) then return nil, "2h" end
+    if slot == 16 and twoHand then
+        local sum = 0
+        for _, sl in ipairs({ 16, 17 }) do
+            local id = st.eq[sl]
+            if id then
+                local ep = epIn(sl, id)
+                if not ep then return nil, "unlisted" end
+                sum = sum + ep
+            end
+        end
+        return sum
+    end
     local p = plan()
     local list = p and p.top[tostring(slot)] or {}
     local slots = PAIR[slot] and { slot, PAIR[slot] } or { slot }
@@ -145,7 +212,7 @@ function ns.Delta(itemId)
         local g, flag
         if wornIn(s, itemId, st) then g = 0
         else
-            local b, f = baseEp(s, st)
+            local b, f = baseEp(s, st, isTwoHand(itemId))
             g, flag = b and (e.ep - b) or nil, f
         end
         if not bestS or (g and (not bestG or g > bestG)) then bestG, bestS, bestFlag = g, s, flag end
@@ -161,9 +228,9 @@ function ns.Wanted(itemId)
     local _, slot = ns.Delta(itemId)
     for _, e in ipairs(ix.byItem[itemId]) do
         if tonumber(e.slot) == slot then
-            local w = { slot = e.slot, rank = e.rank, ep = e.ep, soon = e.soon }
+            local w = { slot = e.slot, rank = e.rank, ep = e.ep, soon = e.soon, twoHand = isTwoHand(itemId) or nil }
             local d = ix.dropByItem[itemId]
-            if d then w.zone, w.npc, w.chance, w.token = d[2], d[3], d[4], d[5] end
+            if d and not offInstance(d) then w.zone, w.npc, w.chance, w.token = d[2], d[3], d[4], d[5] end
             return w
         end
     end
@@ -171,17 +238,20 @@ end
 
 local function chancePct(c) return string.format("%.1f", c / 10) end
 
--- "Stratholme – Baron Rivendare (8.0%)" | "token Y from X" | "soon (lvl N)" | nil
+-- "Stratholme - Baron Rivendare (8.0%)" | "token Y from X" | "soon (lvl N)" | nil
 function ns.Source(itemId)
     local ix = getIdx()
     local w = ix.byItem[itemId]
     local d = ix.dropByItem[itemId]
     local soon = w and w[1].soon
     local s
-    if d then
+    if d and offInstance(d) and not d[5] then
+        local k, text = ns.SourceKind(itemId)
+        s = text or L[ns.SourceKindLabel[k]]
+    elseif d then
         if d[5] then s = string.format(L["token %s from %s"], tname(d[5]), nname(d[3]))
         else
-            s = zname(d[2]) .. " – " .. nname(d[3])
+            s = zname(d[2]) .. " - " .. nname(d[3])
             if d[4] and d[4] >= 0 then s = s .. " (" .. chancePct(d[4]) .. "%)" end
         end
     end
@@ -202,12 +272,14 @@ function ns.SlotRows()
         local row = { slot = slot, slotName = slotName(slot), equippedId = st.eq[slot], top = {} }
         for rank, e in ipairs(list) do
             local owned = st.eqSet[e[1]] and "equipped" or (st.own[e[1]] and "bags") or nil
-            row.top[#row.top + 1] = { id = e[1], rank = rank, ep = e[2], soon = e[3], owned = owned, src = ns.Source(e[1]) }
-            if not owned and not row.bestUnownedId then row.bestUnownedId = e[1]; row.bestEp = e[2] end
+            local th = (slot == 16 or slot == 17) and isTwoHand(e[1]) or nil
+            row.top[#row.top + 1] = { id = e[1], rank = rank, ep = e[2], soon = e[3], owned = owned, src = ns.Source(e[1]), twoHand = th }
+            if not owned and not row.bestUnownedId then row.bestUnownedId = e[1]; row.bestEp = e[2]; row.twoHand = th end
         end
         if row.bestUnownedId then
-            local b = baseEp(slot, st)
+            local b, why = baseEp(slot, st, row.twoHand)
             if b then row.gain = row.bestEp - b end
+            if why == "2h" then row.behind2H = true end -- off hand while a two-hander is worn: no upgrade claimed
         end
         row.bestEp = nil
         if #row.top > 0 then
@@ -238,8 +310,8 @@ local function sourceLine(itemId, w)
     if ns.OwnedItems()[itemId] then return L["(you have it)"] end
     if w.npc then
         local ch = (w.chance and w.chance >= 0) and string.format(" (%.1f%%)", w.chance / 10) or ""
-        if w.token then return string.format(L["— token %s from %s%s"], tname(w.token), nname(w.npc), ch) end
-        return string.format(L["— drops from %s%s"], nname(w.npc), ch)
+        if w.token then return string.format(L["- token %s from %s%s"], tname(w.token), nname(w.npc), ch) end
+        return string.format(L["- drops from %s%s"], nname(w.npc), ch)
     end
 end
 

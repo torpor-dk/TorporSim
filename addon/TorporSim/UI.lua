@@ -30,9 +30,9 @@ local function inCombat() return InCombatLockdown and InCombatLockdown() end
 local function fire(e) if ns.Fire then ns.Fire(e) end end
 
 -- default tab order; "liste": the drop-list tab key, kept for saved ui.tab. "io" (Import/Export + options) is always shown, last.
-local ORDER = { level = 1, bis = 2, gear = 3, ["liste"] = 4, chars = 5, talents = 6, attune = 7, orders = 8, io = 99 }
+local ORDER = { where = 0, level = 1, bis = 2, gear = 3, ["liste"] = 4, chars = 5, talents = 6, attune = 7, orders = 8, io = 99 }
 local tabs = {}       -- key -> {label, build, refresh, pane, built}
-local tabBtns = {}    -- index -> button
+local tabBtns = {}    -- index -> sidebar page button
 local current         -- selected tab key
 local needsRefresh = false
 local mode = "export"
@@ -69,21 +69,34 @@ UI.TabKeys, UI.AllTabKeys = sortedKeys, allKeys
 
 local function shown() return UI.frame and UI.frame:IsShown() end
 
+-- "Plan: Maltahl · Enhancement · imported 2026-12-05" (no "?" for missing parts; no date when the plan has none)
+function UI.PlanLine(meta)
+  if type(meta) ~= "table" then return L["No plan imported - open Import/Export"] end
+  local parts = {}
+  for _, v in ipairs({ meta.char, meta.spec }) do if type(v) == "string" and v ~= "" and v ~= "?" then parts[#parts + 1] = v end end
+  local s = L["Plan"] .. ": " .. (#parts > 0 and table.concat(parts, " · ") or L["unnamed"])
+  if type(meta.at) == "string" and meta.at ~= "" and meta.at ~= "?" then s = s .. " · " .. string.format(L["imported %s"], meta.at) end
+  return s
+end
+
 local function refreshChrome()
+  if UI.updateCounts then UI.updateCounts() end
   if not UI.header then return end
   local p = plan()
   if not p or not p.meta then
-    UI.header:SetText(L["No plan imported – open Import/Export"]); UI.warn:SetText("")
+    UI.header:SetText(L["No plan imported - open Import/Export"]); UI.warn:SetText("")
     UI.footer:SetText(""); return
   end
-  UI.header:SetText(string.format(L["Plan: %s · %s · imported %s"], p.meta.char or "?", p.meta.spec or "?", p.meta.at or "?"))
+  UI.header:SetText(UI.PlanLine(p.meta))
   local me = UnitName and UnitName("player")
   local want = (p.meta.char or ""):match("^[^-]+")
-  if me and want and me ~= want then UI.warn:SetText(string.format(L["This plan was made for %s"], p.meta.char)) else UI.warn:SetText("") end
+  if me and want and want ~= "?" and me ~= want then UI.warn:SetText(string.format(L["This plan was made for %s"], p.meta.char)) else UI.warn:SetText("") end
   if ui().dirty then
-    UI.footer:SetText(L["Your gear has changed – export again"]); UI.footer:SetTextColor(1, 0.82, 0)
+    UI.footer:SetText(L["Your gear has changed - export again"]); UI.footer:SetTextColor(1, 0.82, 0)
   else
-    UI.footer:SetText(string.format(L["Data from %s"], p.meta.at or "?")); UI.footer:SetTextColor(0.7, 0.7, 0.7)
+    local at = p.meta.at
+    UI.footer:SetText((type(at) == "string" and at ~= "" and at ~= "?") and string.format(L["Data from %s"], at) or "")
+    UI.footer:SetTextColor(0.6, 0.63, 0.68)
   end
 end
 
@@ -107,10 +120,10 @@ local function setMode(m)
     UI.hint:SetText(L["Paste the plan string (TSIM-PLAN1) from wowsim.torpor.dk (Ctrl-V)"]); UI.importBtn:Show()
     if UI.title then UI.title:SetText(L["TorporSim: Import plan from wowsim.torpor.dk"]) end
   elseif m == "order" then
-    UI.hint:SetText(L["Paste order strings (TSIM-ORDER1) from aggro.torpor.dk → Orders (Ctrl-V)"]); UI.importBtn:Show()
+    UI.hint:SetText(L["Paste order strings (TSIM-ORDER1) from aggro.torpor.dk > Orders (Ctrl-V)"]); UI.importBtn:Show()
     if UI.title then UI.title:SetText(L["TorporSim: Load orders from aggro.torpor.dk"]) end
   else
-    UI.hint:SetText(L["Copy this string (Ctrl-C) and paste it on wowsim.torpor.dk → Import → Addon"]); UI.importBtn:Hide()
+    UI.hint:SetText(L["Copy this string (Ctrl-C) and paste it on wowsim.torpor.dk > Import > Addon"]); UI.importBtn:Hide()
     if UI.title then UI.title:SetText(L["Export to wowsim.torpor.dk"]) end
   end
 end
@@ -133,9 +146,9 @@ end
 
 local function checkbox(parent, label, x, y, get, set)
   local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
-  cb:SetSize(24, 24); cb:SetPoint("BOTTOMLEFT", x, y)
-  local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  fs:SetPoint("LEFT", cb, "RIGHT", 2, 0); fs:SetText(label)
+  cb:SetSize(22, 22); cb:SetPoint("TOPLEFT", x, y)
+  local fs = ns.Theme.Text(parent, label)
+  fs:SetPoint("LEFT", cb, "RIGHT", 2, 0); fs:SetPoint("RIGHT", parent, "RIGHT", 0, 0); fs:SetWordWrap(false)
   cb:SetScript("OnClick", function(self) set(self:GetChecked() and true or false) end)
   return cb, get
 end
@@ -150,30 +163,36 @@ local function toggleMinimap(v)
 end
 UI.SetMinimap = toggleMinimap
 
+-- layout: "Export / import" on top (buttons + hint, the copy box stretching with the window, status + Import); below it a fixed
+-- 176 px options area in two columns (fits the 546 x 354 px minimum pane): sheet/bags and reminders left, tooltip, Pawn string
+-- and diagnostics right
+local OPT_H = 176
 local function buildIO(pane)
-  local u = ui()
-  local mx = CreateFrame("Button", nil, pane, "UIPanelButtonTemplate")
-  mx:SetSize(100, 22); mx:SetPoint("TOPLEFT", 0, -2); mx:SetText(L["Export"])
-  mx:SetScript("OnClick", exportNow)
-  local mi = CreateFrame("Button", nil, pane, "UIPanelButtonTemplate")
-  mi:SetSize(100, 22); mi:SetPoint("LEFT", mx, "RIGHT", 6, 0); mi:SetText(L["Import"])
-  mi:SetScript("OnClick", function() UI.ShowImport() end)
+  local T = ns.Theme
+  T.Section(pane, L["Export / import"], 0, 0)
+  local mx = T.Button(pane, L["Export"], 90, exportNow, true); mx:SetPoint("TOPLEFT", 0, -18)
+  mx.tip = L["Build the export string for wowsim.torpor.dk"]
+  local mi = T.Button(pane, L["Import"], 90, function() UI.ShowImport() end); mi:SetPoint("LEFT", mx, "RIGHT", 6, 0)
+  mi.tip = L["Paste a plan string (TSIM-PLAN1) from wowsim.torpor.dk"]
 
-  UI.hint = pane:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  UI.hint:SetPoint("TOPLEFT", 0, -34)
+  UI.hint = T.Text(pane, "", T.C.muted)
+  UI.hint:SetPoint("LEFT", mi, "RIGHT", 10, 0); UI.hint:SetPoint("RIGHT", pane, "RIGHT", 0, 0)
 
-  local sf = CreateFrame("ScrollFrame", "TorporSimScroll", pane, "UIPanelScrollFrameTemplate")
-  sf:SetPoint("TOPLEFT", 0, -54); sf:SetPoint("BOTTOMRIGHT", -24, 150)
+  local box = T.Panel(pane, T.C.bg, T.C.border)
+  box:SetPoint("TOPLEFT", 0, -46); box:SetPoint("BOTTOMRIGHT", 0, OPT_H + 28)
+  local sf = CreateFrame("ScrollFrame", "TorporSimScroll", box, "UIPanelScrollFrameTemplate")
+  sf:SetPoint("TOPLEFT", 6, -6); sf:SetPoint("BOTTOMRIGHT", -26, 6)
   local eb = CreateFrame("EditBox", nil, sf)
-  eb:SetMultiLine(true); eb:SetFontObject("ChatFontNormal"); eb:SetWidth(520); eb:SetAutoFocus(false)
+  eb:SetMultiLine(true); eb:SetFontObject("ChatFontNormal"); eb:SetWidth(500); eb:SetAutoFocus(false)
   eb:SetScript("OnEscapePressed", function() if UI.frame then UI.frame:Hide() end end)
   sf:SetScrollChild(eb)
+  local function fitBox(_, w) if tonumber(w) and w > 50 then eb:SetWidth(w) end end -- the text wraps at the box's width
+  if sf.HookScript then sf:HookScript("OnSizeChanged", fitBox) else sf:SetScript("OnSizeChanged", fitBox) end
   UI.edit = eb
 
-  UI.status = pane:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  UI.status:SetPoint("BOTTOMLEFT", 0, 128)
-  local ib = CreateFrame("Button", nil, pane, "UIPanelButtonTemplate")
-  ib:SetSize(100, 22); ib:SetPoint("BOTTOMRIGHT", 0, 124); ib:SetText(L["Import"])
+  local ib = T.Button(pane, L["Import"], 90, nil, true); ib:SetPoint("BOTTOMRIGHT", 0, OPT_H + 2)
+  UI.status = T.Text(pane, "", T.C.text, true)
+  UI.status:SetPoint("BOTTOMLEFT", 0, OPT_H + 8); UI.status:SetPoint("RIGHT", ib, "LEFT", -8, 0); UI.status:SetWordWrap(false)
   ib:SetScript("OnClick", function()
     local text = UI.edit:GetText() or ""
     if mode == "order" or text:find("TSIM-ORDER1:", 1, true) then -- order strings from aggro.torpor.dk (Orders.lua)
@@ -193,50 +212,68 @@ local function buildIO(pane)
   end)
   UI.importBtn = ib
 
-  local pl = pane:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  pl:SetPoint("BOTTOMLEFT", 0, 106); pl:SetText(L["Pawn string (Ctrl-C)"])
-  local pb = CreateFrame("EditBox", nil, pane, "InputBoxTemplate")
-  pb:SetSize(540, 20); pb:SetPoint("BOTTOMLEFT", 6, 82); pb:SetAutoFocus(false)
-  pb:SetScript("OnTextChanged", function(self, user) if user then self:SetText(pawnText) end end) -- read-only
-  pb:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
-  UI.pawn = pb
-
-  UI.mana = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  UI.mana:SetPoint("BOTTOMLEFT", 0, 62)
-  local pr = CreateFrame("Button", nil, pane, "UIPanelButtonTemplate")
-  pr:SetSize(70, 20); pr:SetPoint("BOTTOMRIGHT", 0, 58); pr:SetText(L["Probe"])
-  pr:SetScript("OnClick", function() UI.Show(UI.Probe()) end)
+  -- options area: two columns
+  local left = CreateFrame("Frame", nil, pane)
+  left:SetPoint("BOTTOMLEFT", 0, 0); left:SetPoint("TOPRIGHT", pane, "BOTTOM", -8, OPT_H - 6)
+  local right = CreateFrame("Frame", nil, pane)
+  right:SetPoint("BOTTOMRIGHT", 0, 0); right:SetPoint("TOPLEFT", pane, "BOTTOM", 8, OPT_H - 6)
 
   -- options: only write TorporSimDB.ui and fire OPTIONS
-  local function opt(key, label, x, y, onSet)
-    local cb = checkbox(pane, label, x, y, nil, function(v) ui()[key] = v; if onSet then onSet(v) end; fire("OPTIONS") end)
-    return cb
+  local function opt(parent, key, label, y, onSet)
+    return (checkbox(parent, label, 0, y, nil, function(v) ui()[key] = v; if onSet then onSet(v) end; fire("OPTIONS") end))
   end
-  UI.optPaper = opt("paperdoll", L["Show on character sheet"], 0, 28)
-  UI.optBags = opt("bags", L["Mark in bags"], 190, 28)
-  UI.optMap = opt("minimap", L["Show minimap button"], 360, 28, toggleMinimap)
-  UI.optQuest = opt("questReward", L["Mark best quest reward"], 180, 56)
-  UI.optNudge = opt("nudge", L["Old export reminder"], 340, 56)
-  local tl = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  tl:SetPoint("BOTTOMLEFT", 4, 8); tl:SetText(L["Tooltip:"])
+  T.Section(left, L["Character sheet and bags"], 0, 0)
+  UI.optPaper = opt(left, "paperdoll", L["Show on character sheet"], -16)
+  UI.optBags = opt(left, "bags", L["Mark in bags"], -38)
+  UI.optQuest = opt(left, "questReward", L["Mark best quest reward"], -60)
+  T.Section(left, L["Reminders and minimap"], 0, -90)
+  UI.optNudge = opt(left, "nudge", L["Old export reminder"], -106)
+  UI.optMap = opt(left, "minimap", L["Show minimap button"], -128, toggleMinimap)
+
+  -- tooltip: a segmented choice, the active one crimson
+  T.Section(right, L["Tooltip"], 0, 0)
   local tipBtns, prev = {}, nil
+  local function paintTips(active)
+    for _, t in ipairs(tipBtns) do
+      local on = t[1] == active
+      T.Backdrop(t[2], on and T.C.red or T.C.panel2, on and T.C.gold or T.C.border)
+      local fs = t[2].GetFontString and t[2]:GetFontString()
+      if fs and fs.SetTextColor then T.SetColor(fs, on and T.C.white or T.C.text) end
+    end
+  end
   for i, o in ipairs({ { "on", L["On"] }, { "upgrades", L["Only upgrades"] }, { "off", L["Off"] } }) do
-    local b = CreateFrame("Button", nil, pane, "UIPanelButtonTemplate")
-    b:SetSize(i == 2 and 130 or 60, 20); b:SetText(o[2])
-    if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("BOTTOMLEFT", 60, 4) end
-    b:SetScript("OnClick", function()
+    local b = T.Button(right, o[2], i == 2 and 104 or 56, function()
       ui().tip = o[1]
-      for _, t in ipairs(tipBtns) do t[2]:SetEnabled(t[1] ~= o[1]) end
+      paintTips(o[1])
       fire("OPTIONS")
-    end)
+    end, false, 20)
+    if prev then b:SetPoint("LEFT", prev, "RIGHT", 2, 0) else b:SetPoint("TOPLEFT", 0, -18) end
     tipBtns[#tipBtns + 1] = { o[1], b }; prev = b
   end
+  tipBtns[1][2].tip = L["Item tooltips show the plan's rank and EP gain"]
+  tipBtns[2][2].tip = L["Only items that would be an upgrade get a tooltip line"]
+  tipBtns[3][2].tip = L["No TorporSim lines in item tooltips"]
   UI.tipBtns = tipBtns
+
+  T.Section(right, L["Pawn string"], 0, -48)
+  local pb = CreateFrame("EditBox", nil, right, "InputBoxTemplate")
+  pb:SetHeight(20); pb:SetPoint("TOPLEFT", 6, -64); pb:SetPoint("RIGHT", right, "RIGHT", 0, 0); pb:SetAutoFocus(false)
+  pb:SetScript("OnTextChanged", function(self, user) if user then self:SetText(pawnText) end end) -- read-only
+  pb:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+  pb.tip = L["Pawn string (Ctrl-C)"]
+  UI.pawn = pb
+
+  T.Section(right, L["Diagnostics"], 0, -94)
+  local pr = T.Button(right, L["Probe"], 64, function() UI.Show(UI.Probe()) end, false, 20); pr:SetPoint("TOPRIGHT", 0, -110)
+  pr.tip = L["Which game APIs this client has (for bug reports)"]
+  UI.mana = T.Text(right, "", T.C.muted)
+  UI.mana:SetPoint("LEFT", right, "TOPLEFT", 0, -120); UI.mana:SetPoint("RIGHT", pr, "LEFT", -6, 0); UI.mana:SetWordWrap(false)
+
   UI.ioRefresh = function()
     local uu = ui()
     UI.optPaper:SetChecked(uu.paperdoll); UI.optBags:SetChecked(uu.bags); UI.optMap:SetChecked(uu.minimap ~= false)
     UI.optQuest:SetChecked(uu.questReward ~= false); UI.optNudge:SetChecked(uu.nudge ~= false)
-    for _, t in ipairs(tipBtns) do t[2]:SetEnabled(t[1] ~= uu.tip) end
+    paintTips(uu.tip)
     pawnText = (plan() and plan().pawn) or ""; pb:SetText(pawnText)
     local log = ns.Track and ns.Track.Log and ns.Track.Log() or {}
     local oom = 0
@@ -247,7 +284,24 @@ local function buildIO(pane)
 end
 
 -- window ----------------------------------------------------------------------
+-- layout (px): title bar, left page list (sidebar), content. Panes fill the content area and reflow when the window is resized.
+local TITLE_H, SIDE_W, HEAD_H, FOOT_H, PAGE_H = 30, 150, 40, 24, 26
+UI.SIDE_W = SIDE_W
+local function th() return ns.Theme end
 local select
+local function setActive()
+  for _, b in ipairs(tabBtns) do
+    local on = b.key == current
+    local T = th()
+    if T then
+      local c = on and T.C.panel2 or T.C.panel
+      b.bg:SetVertexColor(c[1], c[2], c[3], 1)
+      T.SetColor(b.label, on and T.C.gold or T.C.text)
+    end
+    if on then b.mark:Show() else b.mark:Hide() end
+  end
+end
+
 select = function(key, noExport)
   if not tabs[key] then key = "io" end
   if not tabs[key].built and inCombat() then -- building frames waits for the end of combat
@@ -261,7 +315,7 @@ select = function(key, noExport)
   local t = tabs[key]
   if not t.pane then
     t.pane = CreateFrame("Frame", nil, UI.frame)
-    t.pane:SetPoint("TOPLEFT", 12, -66); t.pane:SetPoint("BOTTOMRIGHT", -12, 44)
+    t.pane:SetPoint("TOPLEFT", SIDE_W + 12, -(TITLE_H + HEAD_H + 4)); t.pane:SetPoint("BOTTOMRIGHT", -12, FOOT_H + 4)
   end
   if not t.built then -- stays unbuilt (retried on next open) if build errors
     local ok, err = pcall(t.build, t.pane)
@@ -270,8 +324,7 @@ select = function(key, noExport)
   end
   t.pane:Show()
   current = key; u.tab = key; char().lastTab = key
-  local keys = sortedKeys()
-  for i, k in ipairs(keys) do if k == key and PanelTemplates_SetTab then PanelTemplates_SetTab(UI.frame, i) end end
+  setActive()
   if key == "io" then
     UI.ioRefresh()
     if not noExport and mode == "export" then exportNow() end
@@ -279,33 +332,51 @@ select = function(key, noExport)
   refresh()
 end
 
+-- live count after a page name ("9/16", "3"): the tab's count function, never an error
+local function countOf(k)
+  local f = tabs[k] and tabs[k].count
+  if not f then return "" end
+  local ok, v = pcall(f)
+  return ok and v ~= nil and tostring(v) or ""
+end
+UI.CountOf = countOf
+
+function UI.updateCounts()
+  for _, b in ipairs(tabBtns) do if b:IsShown() and b.key then b.count:SetText(countOf(b.key)) end end
+end
+
+local function pageButton(parent, i)
+  local T = th()
+  local b = CreateFrame("Button", "TorporSimFrameTab" .. i, parent)
+  b:SetHeight(PAGE_H)
+  b:SetPoint("TOPLEFT", 0, -8 - (i - 1) * (PAGE_H + 2)); b:SetPoint("TOPRIGHT", 0, -8 - (i - 1) * (PAGE_H + 2))
+  b.bg = T.Fill(b, T.C.panel, "BACKGROUND"); b.bg:SetAllPoints()
+  local hl = T.Fill(b, { 1, 1, 1, 0.06 }, "HIGHLIGHT"); hl:SetAllPoints()
+  b.mark = T.Accent(b, "LEFT", 3); b.mark:Hide()
+  b.label = T.Text(b, "", T.C.text, true); b.label:SetPoint("LEFT", 12, 0); b.label:SetPoint("RIGHT", -44, 0)
+  b.label:SetWordWrap(false)
+  b.count = T.Text(b, "", T.C.gold); b.count:SetPoint("RIGHT", -8, 0); b.count:SetJustifyH("RIGHT"); b.count:SetWidth(40)
+  return b
+end
+
 local function layoutTabs()
   local f = UI.frame
   if not f then return end
   local keys = sortedKeys()
-  for i = #keys + 1, #tabBtns do tabBtns[i]:Hide() end
+  for i = #keys + 1, #tabBtns do tabBtns[i]:Hide(); tabBtns[i].key = nil end
   for i, k in ipairs(keys) do
-    local b = tabBtns[i]
-    if not b then
-      for _, tpl in ipairs({ "CharacterFrameTabButtonTemplate", "PanelTabButtonTemplate" }) do -- template may be missing on the client
-        local ok, nb = pcall(CreateFrame, "Button", "TorporSimFrameTab" .. i, f, tpl)
-        if ok then b = nb; break end
-      end
-      b = b or CreateFrame("Button", "TorporSimFrameTab" .. i, f, "UIPanelButtonTemplate")
-      if i == 1 then b:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 8, 2) else b:SetPoint("LEFT", tabBtns[i - 1], "RIGHT", -16, 0) end
-      tabBtns[i] = b
-    end
-    b:SetText(tabs[k].label); b:Show()
+    local b = tabBtns[i] or pageButton(UI.side, i)
+    tabBtns[i] = b
+    b.key = k
+    b.label:SetText(tabs[k].label); b.count:SetText(countOf(k)); b:Show()
     b:SetScript("OnClick", function() select(k) end)
   end
-  if PanelTemplates_SetNumTabs then PanelTemplates_SetNumTabs(f, #keys) end
-  if current and PanelTemplates_SetTab then
-    for i, k in ipairs(keys) do if k == current then PanelTemplates_SetTab(f, i) end end
-  end
+  setActive()
 end
 
-function UI.AddTab(key, label, build, refreshFn)
-  tabs[key] = { label = label, build = build, refresh = refreshFn }
+-- count: optional function -> short text shown after the page name (live count), e.g. "9/16"
+function UI.AddTab(key, label, build, refreshFn, count)
+  tabs[key] = { label = label, build = build, refresh = refreshFn, count = count }
   if UI.frame then layoutTabs() end
 end
 
@@ -319,7 +390,7 @@ function UI.SetTabVisible(key, on)
   if UI.tabsRefresh then UI.tabsRefresh() end
 end
 
--- move a tab one place left (dir -1) or right (+1) among the movable tabs; the order is saved per character
+-- move a tab one place up (dir -1) or down (+1) among the movable tabs; the order is saved per character
 function UI.MoveTab(key, dir)
   local list = {}
   for _, k in ipairs(allKeys()) do if k ~= "io" then list[#list + 1] = k end end
@@ -340,26 +411,29 @@ function UI.ResetTabs()
   if UI.tabsRefresh then UI.tabsRefresh() end
 end
 
--- the "Tabs" box: show/hide and move every tab (built the first time it opens)
+-- the "Pages" box: show/hide and move every page (built the first time it opens)
 local function tabsBox()
   if UI.tabsFrame then return UI.tabsFrame end
-  local f = CreateFrame("Frame", nil, UI.frame, "BasicFrameTemplateWithInset")
-  f:SetSize(230, 250); f:SetPoint("TOPLEFT", UI.frame, "TOPRIGHT", -4, 0)
-  local t = f:CreateFontString(nil, "OVERLAY", "GameFontNormal"); t:SetPoint("TOP", 0, -5); t:SetText(L["Tabs"])
+  local T = th()
+  local f = T.Panel(UI.frame, T.C.bg)
+  f:SetSize(240, 300); f:SetPoint("TOPLEFT", UI.frame, "TOPRIGHT", 4, 0); f:EnableMouse(true)
+  T.Accent(f, "TOP", 2)
+  local t = T.Heading(f, L["Pages"], 13); t:SetPoint("TOPLEFT", 10, -10)
+  local hint = T.Text(f, L["Tick the pages to show; arrows move them."], T.C.muted); hint:SetPoint("TOPLEFT", 10, -30); hint:SetWidth(220)
   local rows = {}
-  for i = 1, 8 do
+  for i = 1, 10 do
+    local y = -50 - (i - 1) * 22
     local cb = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-    cb:SetSize(22, 22); cb:SetPoint("TOPLEFT", 10, -26 - (i - 1) * 24)
-    cb.label = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); cb.label:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+    cb:SetSize(22, 22); cb:SetPoint("TOPLEFT", 8, y)
+    cb.label = T.Text(f, ""); cb.label:SetPoint("LEFT", cb, "RIGHT", 2, 0); cb.label:SetWidth(130); cb.label:SetWordWrap(false)
     cb:SetScript("OnClick", function(self) UI.SetTabVisible(self.key, self:GetChecked() and true or false) end)
-    local up = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); up:SetSize(24, 20); up:SetPoint("TOPRIGHT", -40, -27 - (i - 1) * 24); up:SetText("<")
-    up:SetScript("OnClick", function() UI.MoveTab(cb.key, -1) end)
-    local dn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); dn:SetSize(24, 20); dn:SetPoint("LEFT", up, "RIGHT", 2, 0); dn:SetText(">")
-    dn:SetScript("OnClick", function() UI.MoveTab(cb.key, 1) end)
+    local up = T.Button(f, "^", 22, function() UI.MoveTab(cb.key, -1) end, false, 18); up:SetPoint("TOPRIGHT", -34, y - 2)
+    up.tip = L["Move up"]
+    local dn = T.Button(f, "v", 22, function() UI.MoveTab(cb.key, 1) end, false, 18); dn:SetPoint("LEFT", up, "RIGHT", 2, 0)
+    dn.tip = L["Move down"]
     rows[i] = { cb = cb, up = up, dn = dn }
   end
-  local reset = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); reset:SetSize(90, 20); reset:SetPoint("BOTTOM", 0, 10)
-  reset:SetText(L["Reset"]); reset:SetScript("OnClick", UI.ResetTabs)
+  local reset = T.Button(f, L["Reset"], 90, UI.ResetTabs); reset:SetPoint("BOTTOM", 0, 10)
   UI.tabsRefresh = function()
     local list = {}
     for _, k in ipairs(allKeys()) do if k ~= "io" then list[#list + 1] = k end end
@@ -389,21 +463,25 @@ function UI.SetScale(v)
   return v
 end
 
+local MIN_W, MIN_H, DEF_W, DEF_H = 720, 460, 780, 500
+UI.MIN_W, UI.MIN_H = MIN_W, MIN_H
 local function window()
   if UI.frame then return UI.frame end
-  local f = CreateFrame("Frame", "TorporSimFrame", UIParent, "BasicFrameTemplateWithInset")
+  local T = th()
+  local f = CreateFrame("Frame", "TorporSimFrame", UIParent, "BackdropTemplate")
+  T.Backdrop(f, T.C.bg, T.C.border)
+  f:SetFrameStrata("HIGH"); f:SetToplevel(true)
   local size = ui().size
-  local w, h = 600, 440
-  if type(size) == "table" and tonumber(size[1]) and tonumber(size[2]) then w, h = math.max(600, size[1]), math.max(440, size[2]) end
+  local w, h = DEF_W, DEF_H
+  if type(size) == "table" and tonumber(size[1]) and tonumber(size[2]) then w, h = math.max(MIN_W, size[1]), math.max(MIN_H, size[2]) end
   f:SetSize(w, h); f:SetMovable(true); f:EnableMouse(true); f:SetClampedToScreen(true)
   if tonumber(ui().scale) then f:SetScale(ui().scale) end
-  -- resize from the bottom-right corner (the game moves the edge; no OnUpdate of ours). ponytail: lists keep their row count,
-  -- a taller window shows more empty space below them
+  -- resize from the bottom-right corner (the game moves the edge; no OnUpdate of ours); panes are anchored to both edges
   if f.SetResizable then
     f:SetResizable(true)
-    if f.SetResizeBounds then f:SetResizeBounds(600, 440, 1100, 900) elseif f.SetMinResize then f:SetMinResize(600, 440) end
+    if f.SetResizeBounds then f:SetResizeBounds(MIN_W, MIN_H, 1400, 1000) elseif f.SetMinResize then f:SetMinResize(MIN_W, MIN_H) end
     local grip = CreateFrame("Button", nil, f)
-    grip:SetSize(16, 16); grip:SetPoint("BOTTOMRIGHT", -4, 4)
+    grip:SetSize(16, 16); grip:SetPoint("BOTTOMRIGHT", -2, 2)
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
@@ -418,9 +496,16 @@ local function window()
   f:SetScript("OnMouseWheel", function(_, delta)
     if IsControlKeyDown and IsControlKeyDown() then UI.SetScale((tonumber(ui().scale) or 1) + (delta > 0 and 0.05 or -0.05)) end
   end)
-  local tb = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  tb:SetSize(60, 18); tb:SetPoint("TOPRIGHT", -28, -2); tb:SetText(L["Tabs"])
-  tb:SetScript("OnClick", UI.ToggleTabsBox)
+  -- title bar: card colour, crimson rule under it, Cinzel title, Pages + close buttons
+  local bar = T.Panel(f, T.C.panel, T.C.border)
+  bar:SetPoint("TOPLEFT"); bar:SetPoint("TOPRIGHT"); bar:SetHeight(TITLE_H)
+  local rule = T.Fill(bar, T.C.red, "OVERLAY"); rule:SetHeight(2); rule:SetPoint("BOTTOMLEFT"); rule:SetPoint("BOTTOMRIGHT")
+  local title = T.Heading(bar, L["TorporSim"], 15); title:SetPoint("LEFT", 12, 1)
+  UI.title = title
+  local close = T.Button(bar, "X", 22, function() f:Hide() end, false, 20); close:SetPoint("RIGHT", -5, 1)
+  close.tip = L["Close (Esc)"]
+  local tb = T.Button(bar, L["Pages"], 64, UI.ToggleTabsBox, false, 20); tb:SetPoint("RIGHT", close, "LEFT", -4, 0)
+  tb.tip = L["Show, hide or reorder the pages in the list on the left"]
   local pos = ui().pos
   if type(pos) == "table" and type(pos[1]) == "string" then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else f:SetPoint("CENTER") end
   f:RegisterForDrag("LeftButton")
@@ -431,12 +516,18 @@ local function window()
     ui().pos = { p, rp, x, y }
   end)
   if UISpecialFrames then table.insert(UISpecialFrames, "TorporSimFrame") end
-  local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  title:SetPoint("TOP", 0, -5); title:SetText(L["TorporSim"])
-  UI.title = title
-  UI.header = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); UI.header:SetPoint("TOPLEFT", 14, -30)
-  UI.warn = f:CreateFontString(nil, "OVERLAY", "GameFontNormal"); UI.warn:SetPoint("TOPLEFT", 14, -46); UI.warn:SetTextColor(1, 0.82, 0)
-  UI.footer = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); UI.footer:SetPoint("BOTTOMLEFT", 16, 20)
+  -- sidebar: the pages with live counts; the active one has a crimson edge and gold text
+  local side = T.Panel(f, T.C.panel, T.C.border)
+  side:SetPoint("TOPLEFT", 0, -TITLE_H); side:SetPoint("BOTTOMLEFT", 0, 0); side:SetWidth(SIDE_W)
+  UI.side = side
+  UI.header = T.Text(f, "", T.C.text, true); UI.header:SetPoint("TOPLEFT", SIDE_W + 12, -(TITLE_H + 8)); UI.header:SetPoint("RIGHT", -12, 0)
+  UI.header:SetWordWrap(false)
+  UI.warn = T.Text(f, "", T.C.gold); UI.warn:SetPoint("TOPLEFT", SIDE_W + 12, -(TITLE_H + 26)); UI.warn:SetPoint("RIGHT", -12, 0)
+  UI.warn:SetWordWrap(false)
+  local hr = T.Fill(f, T.C.border); hr:SetHeight(1)
+  hr:SetPoint("TOPLEFT", SIDE_W + 8, -(TITLE_H + HEAD_H)); hr:SetPoint("TOPRIGHT", -8, -(TITLE_H + HEAD_H))
+  UI.footer = T.Text(f, "", T.C.muted); UI.footer:SetPoint("BOTTOMLEFT", SIDE_W + 12, 8); UI.footer:SetPoint("RIGHT", -24, 0)
+  UI.footer:SetWordWrap(false)
   UI.frame = f
   f:SetScript("OnShow", function() if needsRefresh then refresh() end end)
   layoutTabs()
@@ -489,8 +580,8 @@ local APIS = {"UnitPower", "UnitPowerMax", "GetTalentInfo", "GetInventoryItemLin
   "TooltipDataProcessor", "Item", "LootFrame_Update", "ContainerFrame_Update", "GroupLootFrame1", "CharacterFrame", "Minimap",
   "C_AuctionHouse", "QueryAuctionItems", "GetTradeSkillRecipeLink", "GetTradeSkillItemLink", "GetCraftItemLink", "GetCraftRecipeLink",
   "C_QuestLog", "IsQuestFlaggedCompleted", "GetItemCount", "UnitFactionGroup"}
-local TEMPLATES = { {"Button", "CharacterFrameTabButtonTemplate"}, {"Button", "PanelTabButtonTemplate"},
-  {"EditBox", "SearchBoxTemplate"}, {"Frame", "BasicFrameTemplateWithInset"} }
+local TEMPLATES = { {"Frame", "BackdropTemplate"}, {"EditBox", "SearchBoxTemplate"}, {"CheckButton", "UICheckButtonTemplate"},
+  {"ScrollFrame", "FauxScrollFrameTemplate"} }
 local tplState = {}  -- template -> "ok"/"missing"; probed once, so /tsim probe never leaks frames
 function UI.Probe()
   local t = {}
@@ -535,21 +626,21 @@ end
 
 local HELP = {
   "TorporSim:",
-  "/tsim – export your character (TSIM-CHAR1 string, bags included) for wowsim.torpor.dk",
-  "/tsim raid – inspect raid/party members in range and export them all (TSIM-RAID1 string)",
-  "/tsim ah – full auction house scan (AH open; one every 15 min), else show the last scan (TSIM-AH1); /tsim ah 2 – part 2",
-  "/tsim guild – guild roster with offline members for aggro.torpor.dk (TSIM-GUILD1); /tsim guild 2 – part 2",
-  "/tsim war – Warlords Forever PvP lists (bounties, Kill On Sight, kill ladder, war effort) for aggro.torpor.dk (TSIM-WAR1); /tsim war 2 – part 2",
-  "/tsim all (or /tsim officer) – everything in one string for aggro.torpor.dk (TSIM-ALL1): characters, guild, Warlords lists, AH scans, runs; /tsim all 2 – part 2",
-  "/tsim import – paste a plan string (TSIM-PLAN1); /tsim list – drop list; /tsim gear – Sim plan tab",
-  "/tsim upgrades – Gear Planner; /tsim bis – BiS lists; /tsim chars – your characters; /tsim talents – talents",
-  "/tsim order – paste guild order strings (TSIM-ORDER1) from aggro.torpor.dk; at the mailbox, COD mails within an order's cap get a Pay COD button",
-  "/tsim attune – attunements and keys; /tsim way – their next steps; /tsim way ony – waypoint to Onyxia's next step",
-  "/tsim tracker – dungeon tracker; /tsim run – last end-of-run card (/tsim run 2 – the one before; last 10 kept)",
-  "/tsim tabs – reset hidden/moved tabs; /tsim scale 0.9 – window size (Ctrl+wheel)",
-  "/tsim show – show/hide the window; /tsim ofa – TorporSim's page in the OneForAll window",
-  "/tsim minimap – show/hide the minimap button; /tsim probe – check client APIs",
-  "/tsim <itemlink> – export with that item; /tsim help – this help",
+  "/tsim - export your character (TSIM-CHAR1 string, bags included) for wowsim.torpor.dk",
+  "/tsim raid - inspect raid/party members in range and export them all (TSIM-RAID1 string)",
+  "/tsim ah - full auction house scan (AH open; one every 15 min), else show the last scan (TSIM-AH1); /tsim ah 2 - part 2",
+  "/tsim guild - guild roster with offline members for aggro.torpor.dk (TSIM-GUILD1); /tsim guild 2 - part 2",
+  "/tsim war - Warlords Forever PvP lists (bounties, Kill On Sight, kill ladder, war effort) for aggro.torpor.dk (TSIM-WAR1); /tsim war 2 - part 2",
+  "/tsim all (or /tsim officer) - everything in one string for aggro.torpor.dk (TSIM-ALL1): characters, guild, Warlords lists, AH scans, runs; /tsim all 2 - part 2",
+  "/tsim import - paste a plan string (TSIM-PLAN1); /tsim list - drop list; /tsim gear - Sim plan tab",
+  "/tsim upgrades - Gear Planner; /tsim bis - BiS lists; /tsim chars - your characters; /tsim talents - talents",
+  "/tsim order - paste guild order strings (TSIM-ORDER1) from aggro.torpor.dk; at the mailbox, COD mails within an order's cap get a Pay COD button",
+  "/tsim attune - attunements and keys; /tsim way - their next steps; /tsim way ony - waypoint to Onyxia's next step",
+  "/tsim tracker - dungeon tracker; /tsim run - last end-of-run card (/tsim run 2 - the one before; last 10 kept)",
+  "/tsim tabs - reset hidden/moved tabs; /tsim scale 0.9 - window size (Ctrl+wheel)",
+  "/tsim show - show/hide the window; /tsim ofa - TorporSim's page in the OneForAll window",
+  "/tsim minimap - show/hide the minimap button; /tsim probe - check client APIs",
+  "/tsim <itemlink> - export with that item; /tsim help - this help",
 }
 local function help() for _, l in ipairs(HELP) do print(L[l]) end end
 

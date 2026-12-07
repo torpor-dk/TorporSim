@@ -31,22 +31,23 @@ local function uiw()
 end
 local function nm(kind, id)
     local p = plan()
-    return (ns.Names and ns.Names[kind] and ns.Names[kind][id]) or (p and p.names and p.names[kind] and p.names[kind][id]) or (kind .. " " .. id)
+    return (ns.Names and ns.Names[kind] and ns.Names[kind][id]) or (p and p.names and p.names[kind] and p.names[kind][id]) or L["Unknown"]
 end
 local function num(x) return string.format("%.1f", x) end
 local function snum(x) return string.format("%+.1f", x) end
 local function UIobj() return ns.UI or (_G.TorporSim and _G.TorporSim.UI) end
 
 ---------------------------------------------------------------- pure helpers
--- Dungeon order: plan.runs first, then zones that only appear in drops.
+-- Dungeon order: plan.runs first, then zones that only appear in drops. Zone 0 (quest, vendor, crafted, world-drop sources; old
+-- plans also had a run with an empty zone) is never a dungeon: ns.Index().other lists those items.
 function P.ZoneOrder(p)
     local out, seen = {}, {}
     if type(p) ~= "table" then return out end
     for _, r in ipairs(p.runs or {}) do
-        if r[1] and not seen[r[1]] then seen[r[1]] = true; out[#out + 1] = r[1] end
+        if r[1] and r[1] ~= 0 and not seen[r[1]] then seen[r[1]] = true; out[#out + 1] = r[1] end
     end
     for _, d in ipairs(p.drops or {}) do
-        if d[2] and not seen[d[2]] then seen[d[2]] = true; out[#out + 1] = d[2] end
+        if d[2] and d[2] ~= 0 and not seen[d[2]] then seen[d[2]] = true; out[#out + 1] = d[2] end
     end
     return out
 end
@@ -81,6 +82,15 @@ function P.FilterRows(rows, o)
         end
     end
     return out
+end
+
+-- slots whose best unowned item is an upgrade (what the Sim plan tab shows in green); none behind a worn two-hander
+function P.UpgradeCount(rows)
+    local n = 0
+    for _, r in ipairs(rows or {}) do
+        if r.bestUnownedId and not r.behind2H and (r.gain == nil or r.gain > 0) then n = n + 1 end
+    end
+    return n
 end
 
 -- one header row per slot, plus one sub-row per entry when expanded (all rows the same height)
@@ -167,14 +177,30 @@ local function qcolor(q)
     return 1, 1, 1
 end
 
----------------------------------------------------------------- shared row (also used by Overlay's side panel)
+---------------------------------------------------------------- shared row (Sim plan, Drop list, BiS, Gear Planner)
 local function fs(parent, font) return parent:CreateFontString(nil, "OVERLAY", font) end
+local function TH() return ns.Theme end
+local ARROW = "Interface\\MoneyFrame\\Arrow-Right-Up"
 
-local function setItem(icon, name, id, text, star, grey)
+-- column widths (px) of a row `w` px wide. two: current item -> suggested item; noTag: no slot column. The parts
+-- (pad, tag, icon, name1, [arrow, icon, name2], gap, gain, pad) add up to w, so a name never runs into the next column.
+function P.Columns(w, two, noTag)
+    w = tonumber(w) or 552
+    local c = { pad = 4, tag = noTag and 0 or 64, icon = 19, arrow = 22, gap = 6, gain = two and 104 or 84 }
+    local free = w - (c.pad * 2 + c.tag + c.icon + c.gap + c.gain + (two and (c.arrow + c.icon) or 0))
+    free = math.max(free, 40)
+    if two then c.name1 = math.floor(free * 0.42); c.name2 = free - c.name1 else c.name1, c.name2 = free, 0 end
+    c.x1 = c.pad + c.tag          -- icon 1
+    c.xa = c.x1 + c.icon + c.name1 -- arrow
+    c.x2 = c.xa + c.arrow         -- icon 2
+    return c
+end
+
+local function setItem(icon, name, id, text, star, grey, twoHand)
     if id then
         local n, _, ic, q = getItem(id)
         icon:SetTexture(ic or QMARK); icon:Show()
-        name:SetText((star and "|cffffd100*|r " or "") .. (n or L["Loading…"]))
+        name:SetText((star and "|cffffd100*|r " or "") .. (twoHand and "|cff9aa0ad2H|r " or "") .. (n or L["Loading..."]))
         local r, g, b = qcolor(q)
         if grey then r, g, b = 0.5, 0.5, 0.5 end
         name:SetTextColor(r, g, b)
@@ -183,34 +209,46 @@ local function setItem(icon, name, id, text, star, grey)
     end
 end
 
--- d = {tag, tagColor, left = itemId, leftText, leftStar, right = itemId, rightStar, gain, gainColor, sub, grey,
---      status = "equipped"|"bags", header, headerColor, onClick}
+-- place the columns for the row's current width (called on Set and when the window is resized)
+local function layout(b)
+    local d = b.d or {}
+    local c = P.Columns(tonumber(b:GetWidth()), d.right ~= nil, d.tag == nil)
+    b.tag:SetWidth(math.max(1, c.tag - 2))
+    b.icon1:ClearAllPoints(); b.icon1:SetPoint("TOPLEFT", c.x1, -3)
+    b.name1:ClearAllPoints(); b.name1:SetPoint("LEFT", b.icon1, "RIGHT", 3, 0); b.name1:SetWidth(c.name1)
+    b.arrow:ClearAllPoints(); b.arrow:SetPoint("TOPLEFT", c.xa + 3, -3)
+    b.icon2:ClearAllPoints(); b.icon2:SetPoint("TOPLEFT", c.x2, -3)
+    b.name2:SetWidth(math.max(1, c.name2))
+    b.gain:SetWidth(c.gain)
+    b.sub:SetPoint("BOTTOMLEFT", c.x1, 3)
+end
+
+-- d = {tag (nil: no slot column), tagColor, left = itemId, leftText, leftStar, leftTwoHand, right = itemId, rightStar, rightTwoHand,
+--      gain, gainColor, sub, grey, status = "equipped"|"bags", header, headerColor, selected, onClick}
 local function setRow(b, d)
     b.d = d
-    local grey = d.grey
-    b.name1:ClearAllPoints()
-    if d.header then
-        b.tag:SetText(""); b.icon1:Hide(); b.icon2:Hide(); b.arrow:Hide(); b.name2:SetText(""); b.status:Hide()
-        b.name1:SetPoint("TOPLEFT", b, "TOPLEFT", 8, -6); b.name1:SetWidth(b.soloW + 100)
-        b.name1:SetText(d.header)
-        local c = d.headerColor or GOLD
-        b.name1:SetTextColor(c[1], c[2], c[3])
-        b.sub:SetText(d.sub or ""); b.gain:SetText("")
+    if d.header then -- section header: Cinzel in gold with a rule, counts on the right
+        b.tag:SetText(""); b.icon1:Hide(); b.icon2:Hide(); b.arrow:Hide(); b.name1:SetText(""); b.name2:SetText(""); b.status:Hide()
+        b.head:SetText(d.header); b.head:Show(); b.rule:Show()
+        local c = d.headerColor or TH().C.gold
+        b.head:SetTextColor(c[1], c[2], c[3])
+        if d.selected then b.mark:Show() else b.mark:Hide() end
+        b.sub:SetText(""); b.gain:SetText(d.gain or "")
+        local m = TH().C.muted
+        b.gain:SetTextColor(m[1], m[2], m[3])
         return
     end
+    b.head:Hide(); b.rule:Hide(); b.mark:Hide()
+    layout(b)
     local c = d.tagColor or GREY
     b.tag:SetText(d.tag or ""); b.tag:SetTextColor(c[1], c[2], c[3])
-    b.name1:SetPoint("LEFT", b.icon1, "RIGHT", 3, 0)
-    b.name1:SetWidth(d.right and 165 or b.soloW)
-    setItem(b.icon1, b.name1, d.left, d.leftText, d.leftStar, grey)
+    setItem(b.icon1, b.name1, d.left, d.leftText, d.leftStar, d.grey, d.leftTwoHand)
     if d.right then
-        b.arrow:Show(); b.arrow:SetText("->")
-        b.icon2:Show()
-        setItem(b.icon2, b.name2, d.right, nil, d.rightStar, grey)
+        b.arrow:Show(); b.icon2:Show()
+        setItem(b.icon2, b.name2, d.right, nil, d.rightStar, d.grey, d.rightTwoHand)
     else
         b.arrow:Hide(); b.icon2:Hide(); b.name2:SetText("")
     end
-    b.gain:SetWidth(d.right and 130 or 80)
     b.gain:SetText(d.gain or "")
     local gc = d.gainColor or WHITE
     b.gain:SetTextColor(gc[1], gc[2], gc[3])
@@ -220,29 +258,38 @@ local function setRow(b, d)
     else b.status:Hide() end
 end
 
--- soloW: width of the item name when the row has no suggestion (default fits a 552 px row)
-function P.Row(parent, soloW)
+function P.Row(parent)
+    local Th = TH()
     local b = CreateFrame("Button", nil, parent)
     b:SetHeight(ROWH)
-    b.soloW = soloW or 250
     b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
-    b.tag = fs(b, "GameFontNormalSmall"); b.tag:SetPoint("TOPLEFT", 4, -4); b.tag:SetWidth(62); b.tag:SetJustifyH("LEFT")
-    b.icon1 = b:CreateTexture(nil, "ARTWORK"); b.icon1:SetSize(16, 16); b.icon1:SetPoint("TOPLEFT", 68, -3)
+    local line = Th.Fill(b, { 1, 1, 1, 0.04 }, "BACKGROUND"); line:SetHeight(1) -- faint row divider
+    line:SetPoint("BOTTOMLEFT", 4, 0); line:SetPoint("BOTTOMRIGHT", -4, 0)
+    b.tag = fs(b, "GameFontNormalSmall"); b.tag:SetPoint("TOPLEFT", 4, -5); b.tag:SetJustifyH("LEFT"); b.tag:SetWordWrap(false)
+    b.icon1 = b:CreateTexture(nil, "ARTWORK"); b.icon1:SetSize(16, 16)
     b.name1 = fs(b, "GameFontHighlightSmall"); b.name1:SetJustifyH("LEFT"); b.name1:SetWordWrap(false)
-    b.arrow = fs(b, "GameFontNormalSmall"); b.arrow:SetPoint("LEFT", b.icon1, "LEFT", 192, 0)
-    b.icon2 = b:CreateTexture(nil, "ARTWORK"); b.icon2:SetSize(16, 16); b.icon2:SetPoint("LEFT", b.icon1, "LEFT", 212, 0)
+    b.arrow = b:CreateTexture(nil, "ARTWORK"); b.arrow:SetSize(16, 16)
+    local ok, set = pcall(b.arrow.SetTexture, b.arrow, ARROW)
+    if not ok or set == false then b.arrow = fs(b, "GameFontNormalSmall"); b.arrow:SetText(">") end -- texture missing: a plain mark
+    b.icon2 = b:CreateTexture(nil, "ARTWORK"); b.icon2:SetSize(16, 16)
     b.name2 = fs(b, "GameFontHighlightSmall"); b.name2:SetPoint("LEFT", b.icon2, "RIGHT", 3, 0)
-    b.name2:SetWidth(120); b.name2:SetJustifyH("LEFT"); b.name2:SetWordWrap(false)
-    b.gain = fs(b, "GameFontNormalSmall"); b.gain:SetPoint("TOPRIGHT", -4, -5); b.gain:SetJustifyH("RIGHT")
-    b.sub = fs(b, "GameFontDisableSmall"); b.sub:SetPoint("BOTTOMLEFT", 68, 3); b.sub:SetPoint("BOTTOMRIGHT", -24, 3)
-    b.sub:SetJustifyH("LEFT"); b.sub:SetWordWrap(false)
+    b.name2:SetJustifyH("LEFT"); b.name2:SetWordWrap(false)
+    b.gain = fs(b, "GameFontNormalSmall"); b.gain:SetPoint("TOPRIGHT", -4, -5); b.gain:SetJustifyH("RIGHT"); b.gain:SetWordWrap(false)
+    b.sub = Th.Text(b, "", Th.C.muted); b.sub:SetPoint("BOTTOMRIGHT", -24, 4); b.sub:SetWordWrap(false)
     b.status = b:CreateTexture(nil, "ARTWORK"); b.status:SetSize(14, 14); b.status:SetPoint("BOTTOMRIGHT", -4, 3)
+    b.head = Th.Heading(b, nil, 11); b.head:SetPoint("BOTTOMLEFT", 8, 7); b.head:Hide()
+    b.rule = Th.Fill(b, Th.C.border); b.rule:SetHeight(1); b.rule:Hide()
+    b.rule:SetPoint("LEFT", b.head, "RIGHT", 6, 0); b.rule:SetPoint("RIGHT", b.gain, "LEFT", -6, 0)
+    b.mark = Th.Accent(b, "LEFT", 2); b.mark:Hide()
     b.Set = setRow
+    b:SetScript("OnSizeChanged", function(self) if self.d and not self.d.header then layout(self) end end)
     b:SetScript("OnEnter", function(self)
         local d = self.d
         local id = d and (d.right or d.left)
         if id and _G.GameTooltip then
-            _G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); _G.GameTooltip:SetHyperlink("item:" .. id); _G.GameTooltip:Show()
+            _G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); _G.GameTooltip:SetHyperlink("item:" .. id)
+            if d.tip then _G.GameTooltip:AddLine(d.tip, 0.6, 0.63, 0.68, true) end
+            _G.GameTooltip:Show()
         end
     end)
     b:SetScript("OnLeave", function() if _G.GameTooltip then _G.GameTooltip:Hide() end end)
@@ -276,7 +323,7 @@ local function newList(parent, name, nrows, rowH, makeRow, render, x, y, w)
         local off = _G.FauxScrollFrame_GetOffset and _G.FauxScrollFrame_GetOffset(sf) or 0
         for i, r in ipairs(list.rows) do
             local idx = off + i
-            if idx <= list.n then render(r, idx); r:Show() else r:Hide() end
+            if i <= nrows and idx <= list.n then render(r, idx); r:Show() else r:Hide() end
         end
     end
     function list.scrollTo(off)
@@ -288,6 +335,27 @@ local function newList(parent, name, nrows, rowH, makeRow, render, x, y, w)
     function list.show(on)
         if on then sf:Show() else sf:Hide() end
         for _, r in ipairs(list.rows) do if not on then r:Hide() end end
+    end
+    -- stretch to the parent's right/bottom edges (insets in px; 22 leaves room for the scroll bar) and keep as many rows as fit:
+    -- the list reflows when the window is resized. Rows are made on demand, never removed (a smaller window hides them).
+    function list.fill(right, bottom)
+        sf:ClearAllPoints()
+        sf:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+        sf:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -(right or 22), bottom or 0)
+        local function fit()
+            local h = tonumber(sf:GetHeight()) or 0
+            local want = math.max(1, math.floor(h / rowH))
+            for i = #list.rows + 1, want do
+                local r = makeRow(parent)
+                r:SetPoint("TOPLEFT", sf, "TOPLEFT", 0, -(i - 1) * rowH)
+                r:SetPoint("TOPRIGHT", sf, "TOPRIGHT", 0, -(i - 1) * rowH)
+                list.rows[i] = r
+            end
+            if want ~= nrows then nrows = want; list.update() end
+        end
+        sf:SetScript("OnSizeChanged", fit)
+        fit()
+        return list
     end
     sf:SetScript("OnVerticalScroll", function(self, offset)
         if _G.FauxScrollFrame_OnVerticalScroll then _G.FauxScrollFrame_OnVerticalScroll(self, offset, rowH, function() list.update() end) end
@@ -305,12 +373,7 @@ local function checkbox(parent, label, x, y, onClick)
     return cb
 end
 
-local function button(parent, label, w, onClick)
-    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    b:SetSize(w, 22); b:SetText(label)
-    b:SetScript("OnClick", onClick)
-    return b
-end
+local function button(parent, label, w, onClick) return TH().Button(parent, label, w, onClick) end
 
 local function noPlanText(parent)
     local t = fs(parent, "GameFontNormal")
@@ -342,9 +405,10 @@ local function slotData(r)
     elseif r.bestUnownedId and (r.gain == nil or r.gain > 0) then
         local ent
         for _, e in ipairs(top) do if e.id == r.bestUnownedId then ent = e end end
-        d.right, d.rightStar = r.bestUnownedId, set[sk] == r.bestUnownedId or nil
+        d.right, d.rightStar, d.rightTwoHand = r.bestUnownedId, set[sk] == r.bestUnownedId or nil, r.twoHand
         d.sub = ent and ent.src
         if r.gain then d.gain, d.gainColor = snum(r.gain) .. " EP", GREEN
+        elseif r.behind2H then d.gain, d.gainColor = L["You wield a two-hander"], GREY
         elseif ent then d.gain = num(ent.ep) .. " EP " .. L["(not in top list)"] end
     else
         d.gain, d.gainColor = L["Best"], GOLD
@@ -359,8 +423,9 @@ local function entryData(r, e)
         if t.owned == "equipped" and (not eqEp or t.ep < eqEp) then eqEp = t.ep end
     end
     local d = { tag = "#" .. e.rank, tagColor = e.rank == 1 and GOLD or GREY, left = e.id, sub = e.src or "",
-        leftStar = set[tostring(r.slot)] == e.id or nil, grey = e.owned ~= nil, status = e.owned }
-    if eqEp then
+        leftStar = set[tostring(r.slot)] == e.id or nil, leftTwoHand = e.twoHand, grey = e.owned ~= nil, status = e.owned }
+    if r.behind2H then d.gain, d.gainColor = L["You wield a two-hander"], GREY
+    elseif eqEp then
         local g = e.ep - eqEp
         d.gain, d.gainColor = snum(g) .. " EP", g > 0 and GREEN or GREY
     else d.gain = num(e.ep) .. " EP" end
@@ -413,7 +478,7 @@ local function buildGear(pane)
     end)
     sb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     G.search = sb
-    G.list = newList(body, "TorporSimGearScroll", 8, ROWH, function(p) return P.Row(p) end, renderGearRow, 0, -32, 552)
+    G.list = newList(body, "TorporSimGearScroll", 8, ROWH, function(p) return P.Row(p) end, renderGearRow, 0, -32, 552).fill(22, 0)
 end
 
 -- open a slot expanded and scrolled into view (Overlay side-panel click)
@@ -428,121 +493,276 @@ function P.Focus(slot)
 end
 
 ---------------------------------------------------------------- Drop list tab
-local D = { flat = {}, zones = {}, left = {} }
+-- Three areas, like the site's "Where should I go next?": 1. dungeons and raids (by boss), 2. quests and other sources (by
+-- questing zone once ns.ItemZone exists, else by kind: Quests, Vendors, Crafted, Reputation), 3. BoEs and world drops (also PvP)
+-- (BoEs first, with the last AH scan's price). Zone 0 (old plans: a run with an empty zone) is never a dungeon.
+local AREA2 = { quest = true, vendor = true, crafted = true, rep = true } -- pvp (battleground quartermasters), world and BoE drops: area 3
 
--- zones in display order with progress counts; items keep plan order, owned ones sort last
-local function dropModel()
-    local p = plan()
-    local own = ns.OwnedItems and ns.OwnedItems() or {}
-    local zones = {}
-    if not p then return zones end
-    local ix = ns.Index and ns.Index() or { zones = {} }
+-- bindType (14th return of GetItemInfo) 2 = bind on equip; nil while the item is uncached
+local function isBoE(id)
+    local f = (_G.C_Item and _G.C_Item.GetItemInfo) or _G.GetItemInfo
+    if not f then return false end
+    local r = { pcall(f, id) }
+    return r[1] and r[15] == 2 or false
+end
+
+-- lowest buyout (copper) in this realm's last auction house scan, nil when the scan does not have the item
+local function ahPrice(id)
+    local A = ns.AH
+    local ok, st = pcall(function() return A and A.Latest and A.Latest() end)
+    local e = ok and type(st) == "table" and type(st.items) == "table" and st.items[id]
+    return type(e) == "table" and tonumber(e.min) or nil
+end
+
+-- 123456 -> "12g 34s"
+function P.Money(c)
+    c = math.floor(tonumber(c) or 0)
+    local g, s = math.floor(c / 10000), math.floor(c / 100) % 100
+    if g > 0 then return string.format("%dg %ds", g, s) end
+    if s > 0 then return string.format("%ds %dc", s, c % 100) end
+    return string.format("%dc", c)
+end
+
+local function addItem(g, it, seen)
+    g.items[#g.items + 1] = it
+    g.total = g.total + 1
+    if it.owned then g.have = g.have + 1 end
+    seen[it.id] = seen[it.id] or it.owned and 1 or 2
+end
+
+-- owned items last, then BoEs first (area 3), else plan order
+local function sortItems(items)
+    for i, it in ipairs(items) do it.i = i end
+    table.sort(items, function(a, b)
+        if a.owned ~= b.owned then return b.owned end
+        if (a.boe or false) ~= (b.boe or false) then return a.boe end
+        return a.i < b.i
+    end)
+end
+
+-- p = plan; env (tests replace any of it) = {own = {[id] = true}, ix = ns.Index(), isBoE(id), price(id), zoneOf(id) -> zone name}.
+-- -> {instances = {{key = zoneId, name, have, total, bosses = {{key, name, have, total, items}}}}, groups = {{key, label, have, total,
+--    items}}, world = {key = "world", label, have, total, items}, wanted = unique wanted items you do not own}
+function P.DropModel(p, env)
+    env = env or {}
+    local own = env.own or {}
+    local m = { instances = {}, groups = {}, world = { key = "world", label = L["BoEs and world drops"], items = {}, have = 0, total = 0 }, wanted = 0 }
+    if type(p) ~= "table" then return m end
+    local ix = env.ix or { zones = {}, other = {} }
+    local seen = {} -- id -> 1 owned, 2 wanted
     local by = {}
     for _, z in ipairs(ix.zones or {}) do by[z.zone] = z end
-    for n, zid in ipairs(P.ZoneOrder(p)) do
+    for _, zid in ipairs(P.ZoneOrder(p)) do
         local src = by[zid]
-        local zone = { id = zid, n = n, name = src and src.name or nm("zone", zid), bosses = {}, total = 0, have = 0 }
+        local zone = { key = zid, name = src and src.name or nm("zone", zid), bosses = {}, total = 0, have = 0 }
         local zseen = {}
         for _, b in ipairs(src and src.bosses or {}) do
             local boss = { key = zid .. ":" .. b.npc, name = b.name, items = {}, total = 0, have = 0 }
-            local bseen, rest = {}, {}
+            local bseen = {}
             for _, d in ipairs(b.items) do
                 if not bseen[d[1]] then
                     bseen[d[1]] = true
                     local it = { id = d[1], d = d, owned = own[d[1]] and true or false }
-                    boss.total = boss.total + 1
-                    if it.owned then boss.have = boss.have + 1; rest[#rest + 1] = it else boss.items[#boss.items + 1] = it end
+                    addItem(boss, it, seen)
                     if not zseen[d[1]] then
                         zseen[d[1]] = true; zone.total = zone.total + 1
                         if it.owned then zone.have = zone.have + 1 end
                     end
                 end
             end
-            for _, it in ipairs(rest) do boss.items[#boss.items + 1] = it end
+            sortItems(boss.items)
             zone.bosses[#zone.bosses + 1] = boss
         end
-        zones[#zones + 1] = zone
+        if zone.total > 0 then m.instances[#m.instances + 1] = zone end
     end
-    return zones
+    local order = {}
+    for i, k in ipairs(ns.SourceKinds or {}) do order[k] = i end
+    local gi = {}
+    for _, o in ipairs(ix.other or {}) do
+        local it = { id = o.id, owned = own[o.id] and true or false, text = o.text, kind = o.kind }
+        it.boe = env.isBoE and env.isBoE(o.id) or false
+        it.price = env.price and env.price(o.id) or nil
+        local g = m.world
+        if not it.boe and AREA2[o.kind] then
+            local zone = o.kind == "quest" and env.zoneOf and env.zoneOf(o.id) or nil
+            local key = zone and ("z:" .. zone) or ("k:" .. o.kind)
+            g = gi[key]
+            if not g then
+                g = { key = key, label = zone or L[(ns.SourceKindLabel or {})[o.kind] or o.kind], items = {}, have = 0, total = 0,
+                    order = zone and 0 or (order[o.kind] or 99) }
+                gi[key] = g; m.groups[#m.groups + 1] = g
+            end
+        end
+        addItem(g, it, seen)
+    end
+    table.sort(m.groups, function(a, b) if a.order ~= b.order then return a.order < b.order end return a.label < b.label end)
+    for _, g in ipairs(m.groups) do sortItems(g.items) end
+    sortItems(m.world.items)
+    for _, v in pairs(seen) do if v == 2 then m.wanted = m.wanted + 1 end end
+    return m
 end
 
+-- left column: "All", then a section per area with one entry per instance / group (have/total and a bar)
+function P.DropLeft(m)
+    local out, have, tot = {}, 0, 0
+    local function sec(label, list)
+        if #list == 0 then return end
+        out[#out + 1] = { kind = "section", label = label }
+        for _, e in ipairs(list) do
+            out[#out + 1] = { kind = "entry", key = e.key, label = e.name or e.label, have = e.have, total = e.total }
+            have, tot = have + e.have, tot + e.total
+        end
+    end
+    sec(L["Dungeons and raids"], m.instances)
+    sec(L["Quests and other sources"], m.groups)
+    sec(L["Elsewhere"], m.world.total > 0 and { m.world } or {})
+    table.insert(out, 1, { kind = "entry", key = nil, label = L["All"], have = have, total = tot })
+    return out
+end
+
+-- right list for selection `sel` (nil = all): {kind = "head", label, have, total} | {kind = "boss", boss} | {kind = "item", item, boss}
+function P.DropFlat(m, sel, hideOwned)
+    local out = {}
+    local function items(list, boss)
+        local n = 0
+        for _, it in ipairs(list) do
+            if not (hideOwned and it.owned) then n = n + 1; out[#out + 1] = { kind = "item", item = it, boss = boss } end
+        end
+        return n
+    end
+    for _, z in ipairs(m.instances) do
+        if sel == nil or sel == z.key then
+            if sel == nil then out[#out + 1] = { kind = "head", label = z.name, have = z.have, total = z.total } end
+            for _, b in ipairs(z.bosses) do
+                local at = #out + 1
+                out[at] = { kind = "boss", boss = b }
+                if items(b.items, b) == 0 then table.remove(out, at) end
+            end
+        end
+    end
+    local gs = {}
+    for _, g in ipairs(m.groups) do gs[#gs + 1] = g end
+    if m.world.total > 0 then gs[#gs + 1] = m.world end
+    for _, g in ipairs(gs) do
+        if sel == nil or sel == g.key then
+            local at = #out + 1
+            out[at] = { kind = "head", label = g.label, have = g.have, total = g.total }
+            if items(g.items) == 0 then table.remove(out, at) end
+        end
+    end
+    return out
+end
+
+local function dropEnv()
+    local zoneOf = ns.Zones and type(ns.ItemZone) == "function" and ns.ItemZone or nil -- hook: quest item -> questing zone name
+    return { own = ns.OwnedItems and ns.OwnedItems() or {}, ix = ns.Index and ns.Index() or nil, isBoE = isBoE, price = ahPrice, zoneOf = zoneOf }
+end
+
+-- "unowned wanted items" for the page list
+P.DropEnv = dropEnv -- Where.lua's "BoEs and world drops" uses the same model
+function P.DropCount()
+    local p = plan()
+    if not p then return "" end
+    return tostring(P.DropModel(p, dropEnv()).wanted)
+end
+
+local D = { flat = {}, left = {}, model = P.DropModel(nil) }
+
 local function dropSub(it)
+    local parts = {}
+    local w = ns.Wanted and ns.Wanted(it.id)
+    if w and ns.SlotName then parts[#parts + 1] = ns.SlotName(w.slot) end
     local d = it.d
-    local slot
-    local l = ns.Wanted and ns.Wanted(it.id)
-    if l and ns.SlotName then slot = ns.SlotName(l.slot) end
-    local s
-    if d[5] then s = string.format(L["token %s from %s"], nm("token", d[5]), nm("npc", d[3]))
-    elseif d[4] and d[4] >= 0 then s = num(d[4] / 10) .. "%" end
-    if slot and s then return slot .. " · " .. s end
-    return slot or s or ""
+    if d and d[5] then parts[#parts + 1] = string.format(L["token %s from %s"], nm("token", d[5]), nm("npc", d[3]))
+    elseif d and d[4] and d[4] >= 0 then parts[#parts + 1] = string.format(L["%s%% drop"], num(d[4] / 10))
+    elseif it.text then parts[#parts + 1] = it.text end
+    if it.boe then parts[#parts + 1] = L["BoE"] end
+    if it.price then parts[#parts + 1] = string.format(L["on the AH %s"], P.Money(it.price)) end
+    if w and w.rank then parts[#parts + 1] = string.format(L["rank %d"], w.rank) end
+    return table.concat(parts, " \194\183 "), w
 end
 
 local function dropItemData(it)
-    local w = ns.Wanted and ns.Wanted(it.id)
-    local d = { tag = w and ("#" .. w.rank) or "-", tagColor = (w and w.rank == 1) and GOLD or GREY, left = it.id,
-        sub = dropSub(it), grey = it.owned, status = it.owned and "equipped" or nil }
+    local sub, w = dropSub(it)
+    local d = { left = it.id, leftTwoHand = w and w.twoHand, sub = sub, grey = it.owned, status = it.owned and "equipped" or nil }
+    if w and w.rank and ns.SlotName then d.tip = string.format(L["Rank %d for %s in your plan"], w.rank, ns.SlotName(w.slot)) end
     local g = ns.Delta and ns.Delta(it.id)
-    if g then d.gain, d.gainColor = snum(g) .. " EP", g > 0 and GREEN or GREY
-    elseif w then d.gain = num(w.ep) .. " EP" end
+    if g then d.gain, d.gainColor = snum(g) .. " EP", g > 0 and TH().C.green or GREY
+    elseif w then d.gain, d.gainColor = num(w.ep) .. " EP", TH().C.gold end
     return d
 end
 
 local function dropRebuild()
-    local u = ui()
-    D.zones = dropModel()
-    local sel
-    for _, z in ipairs(D.zones) do if z.id == D.selZone then sel = z end end
-    if not sel then D.selZone = nil end
-    D.left = { { label = L["All"], zone = nil } }
-    local tot, have = 0, 0
-    for _, z in ipairs(D.zones) do
-        tot, have = tot + z.total, have + z.have
-        D.left[#D.left + 1] = { label = string.format("%d. %s  %d/%d", z.n, z.name, z.have, z.total), zone = z.id }
-    end
-    D.left[1].label = L["All"] .. string.format("  %d/%d", have, tot)
-    local flat = {}
+    D.model = P.DropModel(plan(), dropEnv())
+    D.left = P.DropLeft(D.model)
+    local ok = false
+    for _, e in ipairs(D.left) do if e.kind == "entry" and e.key == D.sel then ok = true end end
+    if not ok then D.sel = nil end
+    D.flat = P.DropFlat(D.model, D.sel, ui().hideOwned)
     D.firstBoss = nil
-    local bossShown = false
-    for _, z in ipairs(D.zones) do
-        if not D.selZone or D.selZone == z.id then
-            if not D.selZone then flat[#flat + 1] = { kind = "zone", zone = z } end
-            for _, b in ipairs(z.bosses) do
-                local items = {}
-                for _, it in ipairs(b.items) do if not (u.hideOwned and it.owned) then items[#items + 1] = it end end
-                if #items > 0 then
-                    D.firstBoss = D.firstBoss or b
-                    if D.selBoss == b.key then bossShown = true end
-                    flat[#flat + 1] = { kind = "boss", boss = b }
-                    for _, it in ipairs(items) do flat[#flat + 1] = { kind = "item", item = it, boss = b } end
-                end
-            end
+    local shown = false
+    for _, r in ipairs(D.flat) do
+        if r.kind == "boss" then
+            D.firstBoss = D.firstBoss or r.boss
+            if r.boss.key == D.selBoss then shown = true end
         end
     end
-    if not bossShown then D.selBoss = nil end
-    D.flat = flat
+    if not shown then D.selBoss = nil end
 end
 
 local function renderDropRow(b, i)
     local it = D.flat[i]
-    if it.kind == "zone" then
-        b:Set({ header = string.format("%d. %s  %d/%d", it.zone.n, it.zone.name, it.zone.have, it.zone.total), headerColor = WHITE })
+    if it.kind == "head" then
+        b:Set({ header = it.label, headerColor = TH().C.text, gain = string.format("%d/%d", it.have, it.total) })
     elseif it.kind == "boss" then
         local bo = it.boss
-        local sel = (D.selBoss or (D.firstBoss and D.firstBoss.key)) == bo.key
-        b:Set({ header = string.format("%s – %d/%d", bo.name, bo.have, bo.total), headerColor = sel and GOLD or { 0.6, 0.8, 1 },
+        b:Set({ header = bo.name, gain = string.format("%d/%d", bo.have, bo.total),
+            selected = (D.selBoss or (D.firstBoss and D.firstBoss.key)) == bo.key,
             onClick = function() D.selBoss = bo.key; P.DropRender() end })
     else
         b:Set(dropItemData(it.item))
     end
 end
 
-local function renderZoneBtn(b, i)
+local LEFTW, LEFTH = 176, 26
+
+local function renderLeft(b, i)
     local e = D.left[i]
-    b.text:SetText(e.label)
-    local sel = e.zone == D.selZone
-    b.text:SetTextColor(sel and 1 or 0.9, sel and 0.82 or 0.9, sel and 0 or 0.9)
-    b.zone = e.zone
+    b.entry = e
+    b:EnableMouse(e.kind == "entry")
+    if e.kind == "section" then
+        b.text:Hide(); b.count:Hide(); b.bar:Hide(); b.mark:Hide()
+        b.head:SetText(e.label); b.head:Show(); b.rule:Show()
+        return
+    end
+    b.head:Hide(); b.rule:Hide()
+    b.text:SetText(e.label); b.text:Show()
+    b.count:SetText(string.format("%d/%d", e.have, e.total)); b.count:Show()
+    b.bar:Show(); b.bar:Set(e.have, e.total)
+    local sel = e.key == D.sel
+    TH().SetColor(b.text, sel and TH().C.gold or TH().C.text)
+    if sel then b.mark:Show() else b.mark:Hide() end
+end
+
+local function leftRow(p)
+    local Th = TH()
+    local b = CreateFrame("Button", nil, p)
+    b:SetHeight(LEFTH)
+    local hl = Th.Fill(b, { 1, 1, 1, 0.06 }, "HIGHLIGHT"); hl:SetAllPoints()
+    b.mark = Th.Accent(b, "LEFT", 2); b.mark:Hide()
+    b.head = Th.Heading(b, nil, 10); b.head:SetPoint("BOTTOMLEFT", 2, 5)
+    b.rule = Th.Fill(b, Th.C.border); b.rule:SetHeight(1)
+    b.rule:SetPoint("LEFT", b.head, "RIGHT", 4, 0); b.rule:SetPoint("RIGHT", b, "RIGHT", 0, 0)
+    b.text = Th.Text(b); b.text:SetPoint("TOPLEFT", 8, -4); b.text:SetPoint("TOPRIGHT", -44, -4); b.text:SetWordWrap(false)
+    b.count = Th.Text(b, "", Th.C.muted); b.count:SetPoint("TOPRIGHT", -2, -4); b.count:SetJustifyH("RIGHT")
+    b.bar = Th.Bar(b, LEFTW - 12, 3); b.bar:SetPoint("BOTTOMLEFT", 8, 4)
+    b:SetScript("OnClick", function(self)
+        local e = self.entry
+        if not e or e.kind ~= "entry" then return end
+        D.sel, D.selBoss = e.key, nil
+        D.list.scrollTo(0); P.DropRefresh()
+    end)
+    return b
 end
 
 function P.DropRender()
@@ -560,25 +780,20 @@ end
 
 function P.DropRefresh()
     if not D.body then return end
-    if not D.selZone and D.autoZone then D.selZone = D.autoZone end
+    if not D.sel and D.autoZone then D.sel = D.autoZone end
     dropRebuild()
     P.DropRender()
 end
 
--- links for the selected boss' unowned items (selected header, else the first boss shown)
+-- links for the selected boss' unowned items (selected header, else the first boss shown); without bosses: the items shown
 local function wishLinks()
     local key = D.selBoss or (D.firstBoss and D.firstBoss.key)
     local out = {}
-    for _, z in ipairs(D.zones) do
-        for _, b in ipairs(z.bosses) do
-            if b.key == key then
-                for _, it in ipairs(b.items) do
-                    if not it.owned then
-                        local n, link = getItem(it.id)
-                        out[#out + 1] = link or ("[" .. (n or ("item:" .. it.id)) .. "]")
-                    end
-                end
-            end
+    for _, r in ipairs(D.flat) do
+        local it = r.kind == "item" and r.item
+        if it and not it.owned and (not key or (r.boss and r.boss.key == key)) then
+            local n, link = getItem(it.id)
+            out[#out + 1] = link or ("[" .. (n or ("item:" .. it.id)) .. "]")
         end
     end
     return out
@@ -590,27 +805,27 @@ local function buildDrop(pane)
     local body = CreateFrame("Frame", nil, pane)
     body:SetPoint("TOPLEFT"); body:SetPoint("BOTTOMRIGHT")
     D.body = body
-    D.zoneList = newList(body, "TorporSimDropZoneScroll", 14, 20, function(p)
-        local b = CreateFrame("Button", nil, p)
-        b:SetHeight(20)
-        b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
-        b.text = fs(b, "GameFontNormalSmall"); b.text:SetPoint("LEFT", 4, 0); b.text:SetWidth(150)
-        b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
-        b:SetScript("OnClick", function(self) D.selZone = self.zone; D.selBoss = nil; D.list.scrollTo(0); P.DropRefresh() end)
-        return b
-    end, renderZoneBtn, 0, 0, 156)
-    D.list = newList(body, "TorporSimDropScroll", 8, ROWH, function(p) return P.Row(p, 140) end, renderDropRow, 190, 0, 362)
-    D.none = fs(body, "GameFontNormal"); D.none:SetPoint("TOPLEFT", 200, -20); D.none:SetText(L["No drops in the plan"])
-    D.cbHide = checkbox(body, L["Hide owned"], 0, -300, function(v) uiw().hideOwned = v; D.list.scrollTo(0); P.DropRefresh() end)
-    local share = button(body, L["Share wishes"], 100, function()
-        if _G.ChatFrame_OpenChat then _G.ChatFrame_OpenChat(P.WishText(wishLinks())) end
-    end)
-    share:SetPoint("TOPLEFT", 190, -300)
-    local copy = button(body, L["Copy as text"], 140, function()
+    local left = CreateFrame("Frame", nil, body)
+    left:SetPoint("TOPLEFT"); left:SetPoint("BOTTOMLEFT"); left:SetWidth(LEFTW + 22)
+    local right = CreateFrame("Frame", nil, body)
+    right:SetPoint("TOPLEFT", LEFTW + 30, 0); right:SetPoint("BOTTOMRIGHT")
+    D.zoneList = newList(left, "TorporSimDropZoneScroll", 12, LEFTH, leftRow, renderLeft, 0, 0, LEFTW).fill(22, 32)
+    D.list = newList(right, "TorporSimDropScroll", 8, ROWH, function(p) return P.Row(p) end, renderDropRow, 0, 0, 340).fill(22, 32)
+    D.none = TH().Text(right, L["No drops in the plan"], TH().C.muted, true); D.none:SetPoint("TOPLEFT", 8, -20)
+    -- bottom bar: Hide owned on the left, the two actions on the right
+    D.cbHide = checkbox(body, L["Hide owned"], 0, 0, function(v) uiw().hideOwned = v; D.list.scrollTo(0); P.DropRefresh() end)
+    D.cbHide:ClearAllPoints(); D.cbHide:SetPoint("BOTTOMLEFT", 0, 2)
+    local copy = button(body, L["Copy as text"], 110, function()
         local U = UIobj()
         if U and U.Show and ns.ListText then U.Show(ns.ListText()) end
     end)
-    copy:SetPoint("LEFT", share, "RIGHT", 6, 0)
+    copy:SetPoint("BOTTOMRIGHT", -22, 4)
+    copy.tip = L["The whole drop list as text to copy"]
+    local share = button(body, L["Share wishes"], 110, function()
+        if _G.ChatFrame_OpenChat then _G.ChatFrame_OpenChat(P.WishText(wishLinks())) end
+    end)
+    share:SetPoint("RIGHT", copy, "LEFT", -6, 0)
+    share.tip = L["Post the selected boss' items you still want in chat"]
 end
 
 ---------------------------------------------------------------- refresh plumbing + events
@@ -632,7 +847,7 @@ local function onEvent(_, event, arg1)
         local z = P.CurrentZone(plan())
         if z ~= D.autoZone then
             D.autoZone = z
-            if z then D.selZone, D.selBoss = z, nil end
+            if z then D.sel, D.selBoss = z, nil end
             if D.pane and D.pane:IsShown() then P.DropRefresh() end
         end
     end
@@ -646,6 +861,6 @@ end
 
 local U = UIobj()
 if U and U.AddTab then
-    U.AddTab("gear", L["Sim plan"], buildGear, P.GearRefresh)
-    U.AddTab("liste", L["Drop list"], buildDrop, P.DropRefresh)
+    U.AddTab("gear", L["Sim plan"], buildGear, P.GearRefresh, function() return plan() and tostring(P.UpgradeCount(ns.SlotRows and ns.SlotRows())) or "" end)
+    U.AddTab("liste", L["Drop list"], buildDrop, P.DropRefresh, P.DropCount)
 end

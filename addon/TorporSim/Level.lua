@@ -435,7 +435,7 @@ function LV.TooltipLines(id)
     else l1 = string.format(L["TorporSim: Upgrade %s for %s"], gainText(g, pct), slotName(inv)) end
     local own = ns.OwnedItems and ns.OwnedItems()[id]
     local src = own and L["In your bags"] or (rec.src ~= "" and rec.src) or nil
-    return l1, src and ("— " .. src) or nil, g
+    return l1, src and ("- " .. src) or nil, g
 end
 
 -- "TorporSim: Gear value +2.3% (Enhancement)" for any item the table knows and the class can wear (any level); nil when it
@@ -504,7 +504,7 @@ function LV.Flat(rows, level, expanded)
         if expanded and expanded[tostring(r.slot)] then
             cands = cands or LV.Candidates(level, LV.PlayerClass()) -- once per refresh, shared by every expanded slot
             local list = LV.SlotList(r.slot, level, 5, cands)
-            if #list == 0 then flat[#flat + 1] = { kind = "header", text = "    " .. L["Nothing better at your level"] } end
+            if #list == 0 then flat[#flat + 1] = { kind = "header", note = true, text = L["Nothing better at your level"] } end
             for _, c in ipairs(list) do flat[#flat + 1] = { kind = "cand", row = r, cand = c } end
         end
     end
@@ -538,19 +538,19 @@ local function inPlanSet(id)
 end
 
 local function rowData(it)
-    if it.kind == "header" then return { header = it.text } end
+    if it.kind == "header" then return { header = it.text, headerColor = it.note and GREY or nil } end
     local r = it.row
     if it.kind == "cand" then
         local c = it.cand
-        return { tag = "", right = c.id, left = r.equippedId, leftText = "-", rightStar = inPlanSet(c.id), gain = valueText(c.gain, c.pct),
+        return { tag = "", right = c.id, rightTwoHand = c.slot == "twoHand" or nil, left = r.equippedId, leftText = "-", rightStar = inPlanSet(c.id), gain = valueText(c.gain, c.pct),
             gainColor = GREEN, sub = candSub(c), status = c.loc and "bags" or nil }
     end
     if it.kind == "soon" then
         local s = r.soon
-        return { tag = r.slotName, tagColor = GREY, left = r.equippedId, leftText = "-", right = s.id, rightStar = inPlanSet(s.id),
+        return { tag = r.slotName, tagColor = GREY, left = r.equippedId, leftText = "-", right = s.id, rightTwoHand = s.slot == "twoHand" or nil, rightStar = inPlanSet(s.id),
             gain = valueText(s.gain, s.pct), gainColor = GREEN, sub = string.format(L["level %s"], (s.est and "~" or "") .. s.lvl) .. " · " .. candSub(s) }
     end
-    local d = { tag = r.slotName, tagColor = r.best and GREEN or GREY, left = r.equippedId, leftText = "-", leftStar = r.equippedId and inPlanSet(r.equippedId) }
+    local d = { tag = r.slotName, tagColor = r.best and GREEN or GREY, left = r.equippedId, rightTwoHand = r.best and r.best.slot == "twoHand" or nil, leftText = "-", leftStar = r.equippedId and inPlanSet(r.equippedId) }
     if r.best then
         d.right, d.gain, d.gainColor, d.sub = r.best.id, valueText(r.best.gain, r.best.pct), GREEN, candSub(r.best)
         d.rightStar = inPlanSet(r.best.id)
@@ -575,19 +575,42 @@ function LV.TabRefresh()
     local ui = _G.TorporSimDB and _G.TorporSimDB.ui
     T.flat = LV.Flat(LV.Rows(level), level, type(ui) == "table" and ui.lvExpanded or nil)
     T.list.update(#T.flat)
+    T.count = nil
+end
+
+-- upgrades you can wear at your level (page list count); cached until gear, bags or the plan change
+function LV.Count()
+    local level = LV.PlayerLevel()
+    if not T.count or T.countLvl ~= level then
+        local n = 0
+        for _, r in ipairs(LV.Rows(level)) do if r.best then n = n + 1 end end
+        T.count, T.countLvl = tostring(n), level
+    end
+    return T.count
 end
 
 local function buildTab(pane)
     local P = ns.Panels
-    T.head = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    T.head:SetPoint("TOPLEFT", 4, -4)
+    local Th = ns.Theme
+    T.head = Th.Text(pane, "", Th.C.muted); T.head:SetPoint("TOPLEFT", 4, -4); T.head:SetPoint("RIGHT", -22, 0); T.head:SetWordWrap(false)
+    -- column headers over the current item and the upgrade (positions follow the row width)
+    local now, up = Th.Heading(pane, L["Now"], 10), Th.Heading(pane, L["Upgrade"], 10)
+    local function place()
+        local w = tonumber(pane:GetWidth()) or 0
+        local c = P.Columns((w > 300 and w or 574) - 22, true)
+        now:ClearAllPoints(); now:SetPoint("TOPLEFT", c.x1, -20)
+        up:ClearAllPoints(); up:SetPoint("TOPLEFT", c.x2, -20)
+    end
+    place()
+    if pane.HookScript then pane:HookScript("OnSizeChanged", place) end
     T.list = P.NewList(pane, "TorporSimLevelScroll", 8, 36, function(p) return P.Row(p) end,
-        function(b, i) b:Set(rowData(T.flat[i])) end, 0, -24, 552)
+        function(b, i) b:Set(rowData(T.flat[i])) end, 0, -34, 552).fill(22, 0)
 end
 
 ---------------------------------------------------------------- events
 if ns.On then
-    ns.On("GEAR", invalidate); ns.On("OWNED", invalidate); ns.On("PLAN", invalidate)
+    local function drop() invalidate(); T.count = nil end
+    ns.On("GEAR", drop); ns.On("OWNED", drop); ns.On("PLAN", drop)
 end
 if _G.CreateFrame then
     local f = _G.CreateFrame("Frame")
@@ -608,4 +631,4 @@ if _G.CreateFrame then
     end))
 end
 local U = ns.UI
-if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("level", L["Gear Planner"], buildTab, LV.TabRefresh) end
+if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("level", L["Gear Planner"], buildTab, LV.TabRefresh, LV.Count) end

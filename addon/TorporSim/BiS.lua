@@ -95,39 +95,54 @@ local function srcOf(id)
     return rec and rec.src ~= "" and rec.src or ""
 end
 
+-- "have/total" of the list the tab shows (page list count)
+function B.Count()
+    local l = B.Lists()[T.sel] or B.Lists()[1]
+    if not l then return "" end
+    local _, have, total = B.Progress(l)
+    return string.format("%d/%d", have, total)
+end
+
 function B.TabRefresh()
     if not T.list then return end
     local all = B.Lists()
     if T.sel > #all then T.sel = 1 end
     local l = all[T.sel]
     if not l then
-        T.head:SetText(L["No BiS list yet: import a plan (TSIM-PLAN1) from wowsim.torpor.dk"]); T.btn:Hide()
+        T.head:SetText(L["No BiS list yet: import a plan (TSIM-PLAN1) from wowsim.torpor.dk"]); T.btn:Hide(); T.bar:Hide(); T.label:Hide()
         T.rows = {}; T.list.update(0); return
     end
-    T.btn:Show()
+    T.btn:Show(); T.bar:Show(); T.label:Show()
     local rows, have, total = B.Progress(l)
     T.rows = rows
-    T.btn:SetText(string.format("%s · %s  (%d/%d)", l.spec, l.name, T.sel, #all))
+    T.btn:SetText(string.format("%s \194\183 %s", l.spec, l.name))
+    T.btn.tip = #all > 1 and string.format(L["List %d of %d: click for the next spec or phase"], T.sel, #all) or nil
     T.head:SetText(string.format(L["Progress %d/%d"], have, total))
+    T.bar:Set(have, total)
     T.list.update(#rows)
 end
 
 local function render(b, i)
     local r = T.rows[i]
     local slotName = ns.SlotName and ns.SlotName(r.slot) or tostring(r.slot)
-    b:Set({ tag = slotName, left = r.id, sub = srcOf(r.id), status = r.owned and "equipped" or nil,
-        gain = r.owned == "bags" and L["In your bags"] or (r.owned == "bank" and L["In your bank"]) or (r.owned and L["Owned"] or ""), gainColor = { 0.2, 1, 0.2 } })
+    local C = ns.Theme.C
+    b:Set({ tag = slotName, tagColor = r.owned and C.green or C.muted, left = r.id, sub = srcOf(r.id), status = r.owned and "equipped" or nil,
+        leftTwoHand = ns.IsTwoHand and ns.IsTwoHand(r.id) or nil,
+        gain = r.owned == "bags" and L["In your bags"] or (r.owned == "bank" and L["In your bank"]) or (r.owned and L["Owned"] or L["Missing"]),
+        gainColor = r.owned and C.green or C.muted })
 end
 
 local function build(pane)
-    local P = ns.Panels
-    T.btn = CreateFrame("Button", nil, pane, "UIPanelButtonTemplate")
-    T.btn:SetSize(300, 22); T.btn:SetPoint("TOPLEFT", 0, -2)
-    T.btn:SetScript("OnClick", function() T.sel = T.sel % math.max(1, #B.Lists()) + 1; B.TabRefresh() end) -- next spec / phase
-    T.head = pane:CreateFontString(nil, "OVERLAY", "GameFontNormal"); T.head:SetPoint("TOPLEFT", 310, -6)
-    T.list = P.NewList(pane, "TorporSimBiSScroll", 8, 36, function(p) return P.Row(p) end, render, 0, -30, 552)
+    local P, Th = ns.Panels, ns.Theme
+    T.label = Th.Text(pane, L["BiS list:"], Th.C.muted); T.label:SetPoint("TOPLEFT", 0, -8)
+    T.btn = Th.Button(pane, "", 240, function() T.sel = T.sel % math.max(1, #B.Lists()) + 1; B.TabRefresh() end, true) -- next spec / phase
+    T.btn:SetPoint("TOPLEFT", 56, -2)
+    local nxt = Th.Text(pane, L["(click for next)"], Th.C.muted); nxt:SetPoint("LEFT", T.btn, "RIGHT", 6, 0)
+    T.head = Th.Text(pane, "", Th.C.gold); T.head:SetPoint("TOPRIGHT", -22, -4); T.head:SetJustifyH("RIGHT")
+    T.bar = Th.Bar(pane, 120, 4); T.bar:SetPoint("TOPRIGHT", -22, -20)
+    T.list = P.NewList(pane, "TorporSimBiSScroll", 8, 36, function(p) return P.Row(p) end, render, 0, -30, 552).fill(22, 0)
 end
 
 if ns.On then ns.On("PLAN", invalidate) end
 local U = ns.UI
-if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("bis", L["BiS"], build, B.TabRefresh) end
+if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("bis", L["BiS"], build, B.TabRefresh, B.Count) end

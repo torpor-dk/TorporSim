@@ -211,7 +211,7 @@ function O.Scan(prime)
                 if w and (not ns.Delta or (gain and gain > 0) or flag == "unlisted") then
                     notified[id] = true
                     local link = select(2, pc((_G.C_Item and _G.C_Item.GetItemInfo) or _G.GetItemInfo or function() end, id)) or ("item:" .. id)
-                    print(string.format(L["TorporSim: %s is #%d for %s, %s EP – equip it"], link, w.rank,
+                    print(string.format(L["TorporSim: %s is #%d for %s, %s EP - equip it"], link, w.rank,
                         ns.SlotName and ns.SlotName(w.slot) or tostring(w.slot), fmt(gain or w.ep or 0)))
                 end
             end

@@ -138,24 +138,59 @@ end
 local T = { rows = {}, open = {}, sel = {} }
 A.Tab = T
 
+local TH = ns.Theme
+-- step row layout (px): [indent: pick mark] [step text, wraps] gap [zone / coords column]. CHAR_W: a generous average glyph width
+-- of the small game font, so the estimated line never runs past its column.
+A.ROW_H, A.CHAR_W, A.INDENT, A.GAP, A.WHERE_W, A.MAX_LINES = 32, 6, 22, 10, 132, 2
+-- pure: column positions and the step text's lines for a row `w` px wide -> { textX, textW, whereX, whereW, lines, cut }
+-- (cut: the text did not fit in MAX_LINES and the last line ends in "..."; the tooltip shows it whole)
+function A.StepLayout(w, text)
+    local whereW = A.WHERE_W
+    local textX = A.INDENT
+    local textW = math.max(40, w - textX - A.GAP - whereW - 4)
+    local n = math.max(4, math.floor(textW / A.CHAR_W))
+    local lines = TH.Wrap(text or "", n)
+    local cut = #lines > A.MAX_LINES
+    if cut then
+        local rest = table.concat(lines, " ", A.MAX_LINES)
+        for i = #lines, A.MAX_LINES, -1 do lines[i] = nil end
+        lines[A.MAX_LINES] = TH.Fit(rest, n)
+        if lines[A.MAX_LINES] == rest then lines[A.MAX_LINES] = TH.Fit(rest .. "...", n) end
+    end
+    return { textX = textX, textW = textW, whereX = textX + textW + A.GAP, whereW = whereW, lines = lines, cut = cut, chars = n }
+end
+
+local function rowWidth(b)
+    local w = b.GetWidth and tonumber(b:GetWidth())
+    return (w and w > 100) and w or 524
+end
+
 local function render(b, i)
     local r = T.rows[i]
     b.row = r
-    if r.g then
+    local step = r.g ~= nil
+    for _, k in ipairs({ "mark", "text", "where" }) do if step then b[k]:Show() else b[k]:Hide() end end
+    for _, k in ipairs({ "name", "sub", "prog", "bar" }) do if step then b[k]:Hide() else b[k]:Show() end end
+    if step then
         local g = r.g
-        b.text:SetText((T.sel[g.key] and "|cff40ff40[x]|r " or "      ") .. L[g.text])
-        b.right:SetText("|cffaaaaaa" .. (ns.Way and ns.Way.Where(g) or "") .. "|r")
+        local lay = A.StepLayout(rowWidth(b), L[g.text])
+        b.mark:SetText(T.sel[g.key] and TH.Hex("red", "[x]") or TH.Hex("muted", "[ ]"))
+        b.text:SetText(table.concat(lay.lines, "\n"))
+        local where = ns.Way and ns.Way.Where(g) or ""
+        local zone, coords = where:match("^(.-) (%-?[%d%.]+, .*)$")
+        b.where:SetText(TH.Hex("muted", (zone or where) .. (coords and ("\n" .. coords) or "")))
+        b.tip = L[g.text] .. "\n" .. where
         return
     end
     local p = r.p
-    local state
-    if p.done then state = "|cff40ff40" .. L["Done"] .. "|r"
+    b.tip = nil
+    b.name:SetText((p.done and "" or TH.Hex("muted", T.open[r.c.id] and "- " or "+ ")) .. L[r.c.name])
+    b.prog:SetText(p.done and TH.Hex("green", L["Done"]) or TH.Hex("gold", string.format("%d/%d", p.step, p.of)))
+    b.bar:Set(p.step, p.of)
+    if p.done then b.sub:SetText("")
     else
-        state = string.format("%d/%d", p.step, p.of)
-        if p.nextText then state = state .. "  |cffaaaaaa" .. L["Next:"] .. "|r " .. L[p.nextText] .. (p.next and (" |cff808080(" .. p.next .. ")|r") or "") end
+        b.sub:SetText(TH.Hex("muted", L["Next:"] .. " ") .. L[p.nextText or "?"] .. (p.next and TH.Hex("muted", " (" .. p.next .. ")") or ""))
     end
-    b.text:SetText((p.done and "   " or (T.open[r.c.id] and "- " or "+ ")) .. L[r.c.name])
-    b.right:SetText(state)
 end
 
 -- the visible step rows' guide entries
@@ -203,25 +238,58 @@ function A.TabRefresh()
         end
     end
     if not T.list then return end
-    T.note:SetText(all and L["Click an attunement for its next steps; click a step for a waypoint, Shift-click to pick several."]
+    T.note:SetText(all and L["Click an attunement for its next steps; click a step to put the game's map pin on it, Shift-click to pick several."]
         or L["This client cannot tell completed quests (/tsim probe)."])
+    if T.nextBtn then T.nextBtn:SetEnabled(ns.Way and ns.Way.cur ~= nil or false) end
     T.list.update(#T.rows)
 end
 
+-- live count: "done/total" attunements on your side
+function A.Count()
+    local all = A.All()
+    if not all then return "" end
+    local d, n = 0, 0
+    for _, p in pairs(all) do n = n + 1; if p.done then d = d + 1 end end
+    return d .. "/" .. n
+end
+
 local function build(pane)
-    T.note = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); T.note:SetPoint("TOPLEFT", 4, -4)
-    local way = _G.CreateFrame("Button", nil, pane, "UIPanelButtonTemplate")
-    way:SetSize(80, 20); way:SetPoint("TOPRIGHT", -4, 0); way:SetText(L["Way all"])
-    way:SetScript("OnClick", function() T.WayAll() end)
-    T.list = ns.Panels.NewList(pane, "TorporSimAttuneScroll", 14, 20, function(p)
+    local h = TH.Heading(pane, L["Attunements"], 14); h:SetPoint("TOPLEFT", 2, -2)
+    local way = TH.Button(pane, L["Way all"], 80, function() T.WayAll(); A.TabRefresh() end, true)
+    way:SetPoint("TOPRIGHT", 0, 0)
+    way.tip = L["Puts the game's own map pin (with the distance arrow) on the first selected step, or the first shown step, and queues the rest. The next one is pinned when you get there, turn its quest in, or click Next waypoint. No addon needed; TomTom only when the pin is not available."]
+    local nx = TH.Button(pane, L["Next waypoint"], 104, function() if ns.Way then ns.Way.Next() end; A.TabRefresh() end)
+    nx:SetPoint("RIGHT", way, "LEFT", -6, 0)
+    nx.tip = L["Move the map pin to the next queued step now"]
+    T.nextBtn = nx
+    T.note = TH.Text(pane, "", TH.C.muted); T.note:SetPoint("TOPLEFT", 2, -26); T.note:SetPoint("RIGHT", pane, "RIGHT", 0, 0)
+    T.list = ns.Panels.NewList(pane, "TorporSimAttuneScroll", 9, A.ROW_H, function(p)
         local b = _G.CreateFrame("Button", nil, p)
-        b:SetHeight(20)
-        b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); b.text:SetPoint("LEFT", 4, 0); b.text:SetJustifyH("LEFT")
-        b.right = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); b.right:SetPoint("RIGHT", -4, 0); b.right:SetJustifyH("RIGHT")
+        b:SetHeight(A.ROW_H)
+        local hl = TH.Fill(b, { 1, 1, 1, 0.06 }, "HIGHLIGHT"); hl:SetAllPoints()
+        local rule = TH.Fill(b, TH.C.border); rule:SetHeight(1); rule:SetPoint("BOTTOMLEFT"); rule:SetPoint("BOTTOMRIGHT")
+        -- chain row: name / next step on two lines, progress number and bar at the right
+        b.name = TH.Text(b, "", TH.C.text, true); b.name:SetPoint("TOPLEFT", 4, -3); b.name:SetPoint("RIGHT", -80, 0)
+        b.name:SetWordWrap(false)
+        b.sub = TH.Text(b, ""); b.sub:SetPoint("TOPLEFT", 16, -18); b.sub:SetPoint("RIGHT", -80, 0); b.sub:SetWordWrap(false)
+        b.prog = TH.Text(b, ""); b.prog:SetPoint("TOPRIGHT", -4, -4); b.prog:SetJustifyH("RIGHT")
+        b.bar = TH.Bar(b, 70, 4); b.bar:SetPoint("TOPRIGHT", -4, -20)
+        -- step row: pick mark, wrapped text in its column, zone and coordinates in their own right column
+        b.mark = TH.Text(b, ""); b.mark:SetPoint("TOPLEFT", 4, -3)
+        b.text = TH.Text(b, ""); b.text:SetPoint("TOPLEFT", A.INDENT, -3)
+        b.text:SetPoint("RIGHT", b, "RIGHT", -(A.WHERE_W + A.GAP + 4), 0); b.text:SetWordWrap(false)
+        b.where = TH.Text(b, ""); b.where:SetPoint("TOPRIGHT", -4, -3); b.where:SetWidth(A.WHERE_W); b.where:SetWordWrap(false)
         b:SetScript("OnClick", function(self) T.Click(self.row, _G.IsShiftKeyDown and _G.IsShiftKeyDown()) end)
+        b:SetScript("OnEnter", function(self)
+            local G = _G.GameTooltip
+            if not (G and self.tip) then return end
+            G:SetOwner(self, "ANCHOR_RIGHT"); G:AddLine(self.tip, 1, 1, 1, true)
+            G:AddLine(L["Click: map pin here. Shift-click: pick for Way all."], 0.6, 0.63, 0.68, true); G:Show()
+        end)
+        b:SetScript("OnLeave", function() if _G.GameTooltip then _G.GameTooltip:Hide() end end)
         return b
-    end, render, 0, -24, 552)
+    end, render, 0, -52, 524).fill(22, 0)
 end
 
 local U = ns.UI
-if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("attune", L["Attunements"], build, A.TabRefresh) end
+if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("attune", L["Attunements"], build, A.TabRefresh, A.Count) end

@@ -36,7 +36,7 @@ function P.Status()
     local t = type(e) == "table" and e.export or nil
     local s = string.format(L["Last export: %s"], C.Ago(t))
     local why = C.Stale and C.Stale(e, time and time() or 0)
-    if why then s = s .. " – " .. L["/tsim to refresh the guild site"] end
+    if why then s = s .. " - " .. L["/tsim to refresh the guild site"] end
     return s
 end
 
@@ -68,7 +68,7 @@ local function buildMain(panel)
     end
     local site = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     site:SetPoint("TOPLEFT", 16, y - 8)
-    site:SetText(L["Paste the strings on aggro.torpor.dk/guild → Import."])
+    site:SetText(L["Paste the strings on aggro.torpor.dk/guild > Import."])
     local function refresh() status:SetText(P.Status() or "") end
     panel:HookScript("OnShow", refresh)
     refresh()

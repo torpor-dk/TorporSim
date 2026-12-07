@@ -1,0 +1,200 @@
+-- TorporSim theme: the aggro.torpor.dk guild-hub look (site/guild/theme.css) in one place: colours, fonts, text helpers and the
+-- small factories every tab uses (panel, heading, section header, button, progress bar, accent edge). Dark flat panels, crimson
+-- for what is active, gold for headings and numbers. The look (left page list with live counts) is inspired by WarlordsForever;
+-- no code or assets from it. Headings use Cinzel (SIL OFL 1.1, Fonts/OFL.txt); body text stays in the game's default font.
+-- Loaded first (after Json): pure helpers work without CreateFrame, so tests can load this file alone.
+local _, ns = ...
+ns = ns or _G.TorporSim or {}
+_G.TorporSim = ns
+local T = {}
+ns.Theme = T
+
+local function rgb(hex) return { tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255, hex = hex } end
+-- site tokens: --bg --card --card2 --line --fg --mut --gold --aggro
+T.C = { bg = rgb("0D0E12"), panel = rgb("181A20"), panel2 = rgb("20232B"), border = rgb("3A2E20"), text = rgb("E2E4E9"),
+    muted = rgb("9AA0AD"), gold = rgb("F0B938"), red = rgb("D92B2B"), green = rgb("4CC26A"), white = rgb("FFFFFF") }
+T.FONT_HEAD = "Interface\\AddOns\\TorporSim\\Fonts\\Cinzel-Bold.ttf"
+T.WHITE8 = "Interface\\Buttons\\WHITE8X8"
+
+---------------------------------------------------------------- pure text helpers
+-- UTF-8 punctuation the default game fonts do not draw (they render as boxes) -> ASCII; any other character above U+00FF is
+-- dropped. Latin-1 letters and the middle dot stay: the fonts have them.
+local MAP = { ["\226\128\147"] = "-", ["\226\128\148"] = "-", ["\226\128\152"] = "'", ["\226\128\153"] = "'",
+    ["\226\128\156"] = '"', ["\226\128\157"] = '"', ["\226\128\166"] = "...", ["\226\134\146"] = ">", ["\226\134\144"] = "<",
+    ["\226\128\162"] = "*", ["\194\160"] = " " }
+function T.Plain(s)
+    if type(s) ~= "string" then return s end
+    if not s:find("[\196-\244]") and not s:find("\194\160", 1, true) then return s end
+    s = s:gsub("[\192-\244][\128-\191]*", function(c)
+        if MAP[c] then return MAP[c] end
+        local b = c:byte(1)
+        if b == 194 or b == 195 then return c end -- U+0080..U+00FF
+        return ""
+    end)
+    return s
+end
+ns.Plain = T.Plain
+
+-- true when every character of s is ASCII or a 2-byte UTF-8 sequence for U+0080..U+00FF (what the fonts draw)
+function T.IsLatin1(s)
+    if type(s) ~= "string" then return true end
+    local i, n = 1, #s
+    while i <= n do
+        local b = s:byte(i)
+        if b < 128 then i = i + 1
+        elseif (b == 194 or b == 195) and i < n and s:byte(i + 1) >= 128 and s:byte(i + 1) < 192 then i = i + 2
+        else return false end
+    end
+    return true
+end
+
+-- number of characters (UTF-8 aware) and "first n characters ..." when longer
+local function chars(s) local t = {} for c in s:gmatch("[%z\1-\127\192-\247][\128-\191]*") do t[#t + 1] = c end return t end
+function T.Fit(s, n)
+    if type(s) ~= "string" or not n or n < 1 then return s or "" end
+    local c = chars(s)
+    if #c <= n then return s end
+    if n <= 3 then return table.concat(c, "", 1, n) end
+    return (table.concat(c, "", 1, n - 3):gsub("%s+$", "")) .. "..."
+end
+
+-- greedy word wrap into lines of at most n characters (a longer word gets its own line, cut by T.Fit)
+function T.Wrap(s, n)
+    local out, line = {}, ""
+    for word in tostring(s or ""):gmatch("%S+") do
+        if line == "" then line = word
+        elseif #chars(line) + 1 + #chars(word) <= n then line = line .. " " .. word
+        else out[#out + 1] = T.Fit(line, n); line = word end
+    end
+    if line ~= "" then out[#out + 1] = T.Fit(line, n) end
+    return out
+end
+
+-- "|cffRRGGBBtext|r" in a theme colour (c: a T.C entry or its name)
+function T.Hex(c, text)
+    c = type(c) == "string" and T.C[c] or c
+    return "|cff" .. c.hex .. tostring(text) .. "|r"
+end
+
+-- class colour {r, g, b} for an English class token or name ("SHAMAN", "shaman", "Shaman"); white when unknown
+local CLASS = { WARRIOR = "C69B6D", PALADIN = "F48CBA", HUNTER = "AAD372", ROGUE = "FFF468", PRIEST = "FFFFFF", SHAMAN = "0070DD",
+    MAGE = "3FC7EB", WARLOCK = "8788EE", DRUID = "FF7C0A" }
+function T.ClassColor(cls)
+    local k = type(cls) == "string" and cls:upper() or ""
+    local rc = _G.RAID_CLASS_COLORS and _G.RAID_CLASS_COLORS[k]
+    if type(rc) == "table" and rc.r then
+        return { rc.r, rc.g, rc.b, hex = string.format("%02X%02X%02X", rc.r * 255 + 0.5, rc.g * 255 + 0.5, rc.b * 255 + 0.5) }
+    end
+    return rgb(CLASS[k] or "FFFFFF")
+end
+
+---------------------------------------------------------------- frame factories (need CreateFrame)
+local function color(fs, c) c = type(c) == "string" and T.C[c] or c or T.C.text; fs:SetTextColor(c[1], c[2], c[3]) end
+T.SetColor = color
+
+-- flat backdrop: 1 px edge. The frame must inherit "BackdropTemplate" (or be a pre-9.0 frame with SetBackdrop).
+function T.Backdrop(f, bg, edge)
+    if not (f and f.SetBackdrop) then return f end
+    f:SetBackdrop({ bgFile = T.WHITE8, edgeFile = T.WHITE8, edgeSize = 1 })
+    bg, edge = bg or T.C.panel, edge or T.C.border
+    f:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 1)
+    f:SetBackdropBorderColor(edge[1], edge[2], edge[3], 1)
+    return f
+end
+
+function T.Panel(parent, bg, edge, kind)
+    local f = CreateFrame(kind or "Frame", nil, parent, "BackdropTemplate")
+    return T.Backdrop(f, bg, edge)
+end
+
+-- a solid texture (lines, accent edges, bar fills)
+function T.Fill(parent, c, layer)
+    local t = parent:CreateTexture(nil, layer or "ARTWORK")
+    t:SetTexture(T.WHITE8)
+    c = type(c) == "string" and T.C[c] or c
+    t:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
+    return t
+end
+
+-- Cinzel heading in gold; falls back to the game font when the TTF cannot load
+function T.Heading(parent, text, size)
+    local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    local ok, set = pcall(fs.SetFont, fs, T.FONT_HEAD, size or 14, "")
+    if not ok or set == false then fs:SetFontObject("GameFontNormalLarge") end
+    color(fs, T.C.gold)
+    fs:SetJustifyH("LEFT")
+    if text then fs:SetText(text) end
+    return fs
+end
+
+-- body text: small (default) or normal size, theme text colour or `c`
+function T.Text(parent, text, c, big)
+    local fs = parent:CreateFontString(nil, "OVERLAY", big and "GameFontHighlight" or "GameFontHighlightSmall")
+    color(fs, c)
+    fs:SetJustifyH("LEFT")
+    if text then fs:SetText(text) end
+    return fs
+end
+
+-- small section header: Cinzel gold label with a thin border-coloured rule to the right edge of `parent`
+function T.Section(parent, text, x, y)
+    local h = T.Heading(parent, text, 11)
+    h:SetPoint("TOPLEFT", x or 0, y or 0)
+    local line = T.Fill(parent, T.C.border)
+    line:SetHeight(1)
+    line:SetPoint("LEFT", h, "RIGHT", 6, 0); line:SetPoint("RIGHT", parent, "RIGHT", 0, 0)
+    h.line = line
+    return h
+end
+
+-- flat button; primary = red fill with a gold edge and white text (the site's .primary), else card2 with a border edge
+function T.Button(parent, label, w, onClick, primary, h)
+    local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    b:SetSize(w or 100, h or 22)
+    T.Backdrop(b, primary and T.C.red or T.C.panel2, primary and T.C.gold or T.C.border)
+    local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fs:SetPoint("CENTER"); color(fs, primary and T.C.white or T.C.text)
+    b:SetFontString(fs)
+    b:SetText(label or "")
+    local hl = T.Fill(b, { 1, 1, 1, 0.08 }, "HIGHLIGHT"); hl:SetAllPoints()
+    b:SetScript("OnEnter", function(self)
+        if self.tip and _G.GameTooltip then
+            _G.GameTooltip:SetOwner(self, "ANCHOR_TOP"); _G.GameTooltip:AddLine(self.tip, 1, 1, 1, true); _G.GameTooltip:Show()
+        end
+    end)
+    b:SetScript("OnLeave", function() if _G.GameTooltip then _G.GameTooltip:Hide() end end)
+    if onClick then b:SetScript("OnClick", onClick) end
+    -- dim when disabled (SetEnabled/Disable are native; the text colour follows)
+    if b.HookScript then
+        b:HookScript("OnDisable", function() color(fs, T.C.muted) end)
+        b:HookScript("OnEnable", function() color(fs, primary and T.C.white or T.C.text) end)
+    end
+    return b
+end
+
+-- thin progress bar: card2 track, gold fill (green when complete); bar:Set(have, total)
+function T.Bar(parent, w, h)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(w or 60, h or 4)
+    local track = T.Fill(f, T.C.panel2, "BACKGROUND"); track:SetAllPoints()
+    local fill = T.Fill(f, T.C.gold); fill:SetPoint("TOPLEFT"); fill:SetPoint("BOTTOMLEFT")
+    function f.Set(_, have, total)
+        local frac = (tonumber(total) or 0) > 0 and math.max(0, math.min(1, (tonumber(have) or 0) / total)) or 0
+        local fw = (tonumber(f:GetWidth()) or w or 60) * frac
+        if fw < 0.5 then fill:Hide() else fill:Show(); fill:SetWidth(fw) end
+        local c = frac >= 1 and T.C.green or T.C.gold
+        fill:SetVertexColor(c[1], c[2], c[3], 1)
+    end
+    return f
+end
+
+-- a 2-3 px crimson edge on one side of a frame (active page marker, card top edge)
+function T.Accent(frame, side, size)
+    local t = T.Fill(frame, T.C.red, "OVERLAY")
+    size = size or 3
+    if side == "TOP" then t:SetPoint("TOPLEFT"); t:SetPoint("TOPRIGHT"); t:SetHeight(size)
+    else t:SetPoint("TOPLEFT"); t:SetPoint("BOTTOMLEFT"); t:SetWidth(size) end
+    return t
+end
+
+return T

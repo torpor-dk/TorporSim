@@ -1,4 +1,4 @@
--- TorporSim: guild consumable orders (aggro.torpor.dk → Orders) and paying their COD mails.
+-- TorporSim: guild consumable orders (aggro.torpor.dk > Orders) and paying their COD mails.
 -- /tsim order: paste one or more TSIM-ORDER1 strings (aggro-guild server/raid-orders.js orderString: "TSIM-ORDER1:" ..
 -- base64(JSON) .. "." .. crc32hex of the base64), kept per character in TorporSimCharDB.orders and shown in the Orders tab.
 -- At the mailbox every COD mail is checked against the loaded orders: the sender has a claim on each attached item, the items
@@ -15,7 +15,7 @@ ns.Orders = O
 
 local MAX_ORDERS, MAX_LINES, MAX_CLAIMS, MAX_QTY, MAX_COPPER, MAX_LOG = 20, 20, 200, 200, 1e9, 50
 local ROWS = 8 -- mailbox list rows. ponytail: the first 8 COD mails only, scroll if guilds send more at once
-local BAD = L["Invalid order string: copy it again from aggro.torpor.dk → Orders"]
+local BAD = L["Invalid order string: copy it again from aggro.torpor.dk > Orders"]
 
 local NS = ns.NoSecret or function(v) return v end
 local function pack(f, ...) -- {ok, ...} of a guarded call; ok false when f is missing
@@ -130,7 +130,7 @@ function O.Import(text)
             end
         end
     end
-    if n == 0 and #bad == 0 and not full then return false, L["No order string (TSIM-ORDER1) found: copy it from aggro.torpor.dk → Orders"] end
+    if n == 0 and #bad == 0 and not full then return false, L["No order string (TSIM-ORDER1) found: copy it from aggro.torpor.dk > Orders"] end
     local msg = string.format(L["%d order(s) loaded"], n)
     if #bad > 0 then msg = msg .. string.format(L[" (%d damaged: %s)"], #bad, bad[1]) end
     if full then msg = msg .. string.format(L[" (at most %d orders: forget one in the Orders tab)"], MAX_ORDERS) end
@@ -341,7 +341,7 @@ function O.MailRefresh()
                 row.label:SetText(head); row.label:SetTextColor(1, 1, 1)
                 row.btn:SetText(string.format(L["Pay COD %s"], money(r.cod))); row.btn:Enable(); row.btn:Show()
             else
-                row.label:SetText(head .. " – " .. r.reason); row.label:SetTextColor(1, 0.3, 0.3)
+                row.label:SetText(head .. " - " .. r.reason); row.label:SetTextColor(1, 0.3, 0.3)
                 row.btn:Disable(); row.btn:Hide()
             end
             row:Show()
@@ -385,11 +385,23 @@ function O.TabRows()
     return out
 end
 
+-- live count: orders with something left to pay for
+function O.OpenCount()
+    local n = 0
+    for _, o in pairs(db()) do
+        if type(o) == "table" and type(o.lines) == "table" then
+            for _, l in ipairs(o.lines) do if left(l) > 0 then n = n + 1; break end end
+        end
+    end
+    return n
+end
+
 function O.TabRefresh()
     if not T.list then return end
     T.rows = O.TabRows()
     T.list.update(#T.rows)
     if T.empty then if #T.rows == 0 then T.empty:Show() else T.empty:Hide() end end
+    if ns.UI and ns.UI.updateCounts then ns.UI.updateCounts() end
 end
 
 function O.Changed()
@@ -397,28 +409,35 @@ function O.Changed()
     if O.mailOpen then O.MailRefresh() end
 end
 
+local TH = ns.Theme
 local function render(b, i)
     local r = T.rows[i]
-    b.text:SetText(r.text); b.right:SetText(r.right); b.key = r.key
+    local head = r.text:sub(1, 2) ~= "  "
+    b.text:SetText(head and TH.Hex("gold", r.text) or r.text)
+    b.right:SetText(TH.Hex("muted", r.right)); b.key = r.key
 end
 
 local function build(pane)
-    local h = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    h:SetPoint("TOPLEFT", 4, -4)
-    h:SetText(L["Orders from aggro.torpor.dk: at the mailbox, COD mails within an order's cap get a Pay COD button."])
-    local pb = make("Button", pane, "UIPanelButtonTemplate")
-    pb:SetSize(120, 20); pb:SetPoint("TOPRIGHT", 0, -2); pb:SetText(L["Paste orders"])
-    pb:SetScript("OnClick", function() if ns.UI and ns.UI.ShowImport then ns.UI.ShowImport("order") end end)
-    T.empty = pane:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    T.empty:SetPoint("TOPLEFT", 8, -40); T.empty:SetText(L["No orders yet: /tsim order and paste the string from aggro.torpor.dk → Orders."])
-    T.list = ns.Panels.NewList(pane, "TorporSimOrdersScroll", 14, 20, function(p)
+    -- header row: title left, the action right; the intro wraps across the full width under it
+    local t = TH.Heading(pane, L["Guild orders"], 14); t:SetPoint("TOPLEFT", 2, -2)
+    local pb = TH.Button(pane, L["Paste orders"], 110, function() if ns.UI and ns.UI.ShowImport then ns.UI.ShowImport("order") end end, true)
+    pb:SetPoint("TOPRIGHT", 0, 0)
+    pb.tip = L["Paste order strings (TSIM-ORDER1) from aggro.torpor.dk > Orders"]
+    local h = TH.Text(pane, L["Orders from aggro.torpor.dk: at the mailbox, COD mails within an order's cap get a Pay COD button. Right-click an order to forget it."], TH.C.muted)
+    h:SetPoint("TOPLEFT", 2, -26); h:SetPoint("RIGHT", pane, "RIGHT", 0, 0)
+    T.empty = TH.Text(pane, L["No orders yet: /tsim order and paste the string from aggro.torpor.dk > Orders."], TH.C.muted, true)
+    T.empty:SetPoint("TOPLEFT", 6, -64); T.empty:SetPoint("RIGHT", pane, "RIGHT", 0, 0)
+    T.list = ns.Panels.NewList(pane, "TorporSimOrdersScroll", 12, 20, function(p)
         local b = _G.CreateFrame("Button", nil, p)
         b:SetHeight(20); b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); b.text:SetPoint("LEFT", 4, 0); b.text:SetJustifyH("LEFT")
-        b.right = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); b.right:SetPoint("RIGHT", -4, 0); b.right:SetJustifyH("RIGHT")
+        local hl = TH.Fill(b, { 1, 1, 1, 0.06 }, "HIGHLIGHT"); hl:SetAllPoints()
+        b.right = TH.Text(b, ""); b.right:SetPoint("RIGHT", -4, 0); b.right:SetWidth(230); b.right:SetJustifyH("RIGHT")
+        b.right:SetWordWrap(false)
+        b.text = TH.Text(b, ""); b.text:SetPoint("LEFT", 4, 0); b.text:SetPoint("RIGHT", b.right, "LEFT", -8, 0)
+        b.text:SetWordWrap(false)
         b:SetScript("OnClick", function(self, btn) if btn == "RightButton" and self.key then O.Forget(self.key) end end)
         return b
-    end, render, 0, -28, 552)
+    end, render, 0, -58, 524).fill(22, 0)
 end
 
 ---------------------------------------------------------------- events
@@ -445,4 +464,4 @@ if type(_G.hooksecurefunc) == "function" then
     end
 end
 local U = ns.UI
-if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("orders", L["Orders"], build, O.TabRefresh) end
+if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("orders", L["Orders"], build, O.TabRefresh, O.OpenCount) end

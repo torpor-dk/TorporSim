@@ -1,8 +1,11 @@
 -- TorporSim: attunement step guide and waypoints (/tsim way, clicks in the Attunements tab).
 -- Step texts and coordinates are written by the TorporSim authors from game knowledge (Alliance side; no third-party data
 -- copied). approx = true: the coordinate is a best guess and the UI says "(approx.)". Map ids are classic uiMapIDs; /tsim probe
--- lists any the client does not know. Waypoints: the client's own (C_Map.SetUserWaypoint + super-track; one only, so the first
--- step, not in combat) and, when TomTom is loaded, a TomTom waypoint for every step. Every client call is under pcall.
+-- lists any the client does not know. Waypoints: the game's built-in map pin (C_Map.SetUserWaypoint + super-track = map pin and
+-- on-screen distance arrow; no addon needed). The client holds one pin, so several steps = the first as the pin and the rest
+-- queued: the next one is pinned when you reach the pin (checked on zone/subzone change), when its quest is turned in, or on
+-- "Next waypoint"; the pin is cleared when the last step completes. No pin API (or in combat): TomTom for every step when
+-- loaded, else the place in chat. No OnUpdate; every client call is under pcall.
 local _, ns = ...
 ns = ns or _G.TorporSim or {}
 _G.TorporSim = ns
@@ -14,6 +17,9 @@ ns.Way = W
 W.ZONES = { [1422] = "Western Plaguelands", [1423] = "Eastern Plaguelands", [1428] = "Burning Steppes", [1429] = "Elwynn Forest",
     [1433] = "Redridge Mountains", [1444] = "Feralas", [1446] = "Tanaris", [1449] = "Un'Goro Crater", [1452] = "Winterspring",
     [1453] = "Stormwind City" }
+-- zone name -> uiMapID (the pin needs the id; W.MapID checks it against the client and walks C_Map.GetMapInfo when it differs)
+W.MAPS = {}
+for id, name in pairs(W.ZONES) do W.MAPS[name] = id end
 
 -- shared points: { map, x, y, approx }
 local BRM = { 1428, 29.0, 38.0, true }        -- Blackrock Mountain, from Burning Steppes
@@ -93,16 +99,35 @@ end
 
 local function pc(f, ...) if type(f) ~= "function" then return false end return pcall(f, ...) end
 
--- native: one waypoint, super-tracked; false when the client has no API, cannot place it there, or in combat
+-- the client's uiMapID for a step's zone: the table's id when the client names it the same (or cannot say), else the first map
+-- of that name found by walking C_Map.GetMapInfo (cached; a miss keeps the table's id, e.g. on a non-English client)
+local found = {}
+function W.MapID(g)
+    local name = W.ZONES[g.map]
+    local C = _G.C_Map
+    if not (name and C and type(C.GetMapInfo) == "function") then return g.map end
+    if found[name] then return found[name] end
+    local ok, info = pcall(C.GetMapInfo, g.map)
+    if ok and type(info) == "table" and info.name == name then found[name] = g.map; return g.map end
+    found[name] = g.map
+    for id = 1, 3000 do
+        local ok2, i2 = pcall(C.GetMapInfo, id)
+        if ok2 and type(i2) == "table" and i2.name == name and (i2.mapType == nil or i2.mapType == 3) then found[name] = id; break end
+    end
+    return found[name]
+end
+
+-- native: one map pin, super-tracked; false when the client has no API, cannot place it there, or in combat
 local function native(g)
     local C, P = _G.C_Map, _G.UiMapPoint
     if not (C and P and type(C.SetUserWaypoint) == "function" and type(P.CreateFromCoordinates) == "function") then return false end
     if _G.InCombatLockdown and _G.InCombatLockdown() then return false end
+    local map = W.MapID(g)
     if type(C.CanSetUserWaypointOnMap) == "function" then
-        local ok, can = pcall(C.CanSetUserWaypointOnMap, g.map)
+        local ok, can = pcall(C.CanSetUserWaypointOnMap, map)
         if ok and can == false then return false end
     end
-    local ok, point = pcall(P.CreateFromCoordinates, g.map, g.x / 100, g.y / 100)
+    local ok, point = pcall(P.CreateFromCoordinates, map, g.x / 100, g.y / 100)
     if not ok or not point or not pc(C.SetUserWaypoint, point) then return false end
     local S = _G.C_SuperTrack
     if S then pc(S.SetSuperTrackedUserWaypoint, true) end
@@ -116,18 +141,86 @@ local function tomtom(g)
     return ok and uid ~= nil and uid ~= false
 end
 
--- waypoints for a list of guide steps -> native (bool), tomtom (count); prints one line
+-- the pinned step (W.cur) and the steps queued after it
+W.cur, W.queue = nil, {}
+
+-- waypoints for a list of guide steps -> native (bool), tomtom (count); prints one line. The pin goes to the first step and the
+-- rest wait in W.queue; without a pin, TomTom gets every step, else chat shows the place.
 function W.Set(list)
     if type(list) ~= "table" or #list == 0 then return false, 0 end
-    local nat, tt = native(list[1]), 0
-    for _, g in ipairs(list) do if tomtom(g) then tt = tt + 1 end end
-    if nat or tt > 0 then
-        print(string.format(L["TorporSim: waypoint %s – %s"], W.Where(list[1]), L[list[1].text])
-            .. (tt > 0 and string.format(L[" (TomTom: %d)"], tt) or ""))
-    else
-        print(string.format(L["TorporSim: no waypoint API here (TomTom not loaded); go to %s – %s"], W.Where(list[1]), L[list[1].text]))
+    if native(list[1]) then
+        W.cur, W.queue = list[1], {}
+        for i = 2, #list do W.queue[i - 1] = list[i] end
+        print(string.format(L["TorporSim: map pin at %s - %s"], W.Where(list[1]), L[list[1].text])
+            .. (#W.queue > 0 and string.format(L[" (%d more queued)"], #W.queue) or ""))
+        return true, 0
     end
-    return nat, tt
+    W.cur, W.queue = nil, {}
+    local tt = 0
+    for _, g in ipairs(list) do if tomtom(g) then tt = tt + 1 end end
+    if tt > 0 then
+        print(string.format(L["TorporSim: waypoint %s - %s"], W.Where(list[1]), L[list[1].text]) .. string.format(L[" (TomTom: %d)"], tt))
+    else
+        print(string.format(L["TorporSim: no waypoint API here (TomTom not loaded); go to %s - %s"], W.Where(list[1]), L[list[1].text]))
+    end
+    return false, tt
+end
+
+-- remove the pin and the queue
+function W.Clear()
+    W.cur, W.queue = nil, {}
+    local C = _G.C_Map
+    if C then pc(C.ClearUserWaypoint) end
+end
+
+-- pin the next queued step (the "Next waypoint" button); clears the pin after the last one
+function W.Next()
+    if #W.queue == 0 then
+        local had = W.cur ~= nil
+        W.Clear()
+        if had then print(L["TorporSim: last waypoint done, map pin cleared"]) end
+        return false
+    end
+    return W.Set(W.queue)
+end
+
+-- a guide step is complete: its quest is turned in (turnedIn) or flagged done, or a key-only chain's key is carried
+local function stepDone(g, turnedIn)
+    local A = ns.Attune
+    if type(g.key) == "number" then
+        if g.key == turnedIn then return true end
+        local done = A and A.QuestReader and A.QuestReader()
+        return done and done(g.key) or false
+    end
+    for _, c in ipairs(A and A.CHAINS or {}) do
+        if c.id == g.key and c.item then return A.HasItem(c.item) end
+    end
+    return false
+end
+
+-- player within ~5% of the map from the pin, on the pin's map
+local function reached(g)
+    local C = _G.C_Map
+    if not (C and type(C.GetBestMapForUnit) == "function" and type(C.GetPlayerMapPosition) == "function") then return false end
+    local ok, map = pcall(C.GetBestMapForUnit, "player")
+    if not ok or map ~= W.MapID(g) then return false end
+    local ok2, pos = pcall(C.GetPlayerMapPosition, map, "player")
+    if not ok2 or type(pos) ~= "table" then return false end
+    local ok3, x, y = pcall(pos.GetXY, pos)
+    if not ok3 or not tonumber(x) or not tonumber(y) then return false end
+    local dx, dy = x * 100 - g.x, y * 100 - g.y
+    return dx * dx + dy * dy <= 25
+end
+
+-- event check (zone/subzone change, quest turned in): drop completed queued steps; when the pinned step is complete or reached,
+-- pin the next one (or clear the pin after the last). -> true when the pin moved
+function W.Check(turnedIn)
+    if not W.cur then return false end
+    local keep = {}
+    for _, g in ipairs(W.queue) do if not stepDone(g, turnedIn) then keep[#keep + 1] = g end end
+    W.queue = keep
+    if stepDone(W.cur, turnedIn) or reached(W.cur) then W.Next(); return true end
+    return false
 end
 
 local ALIAS = { ony = "onyxia", onyxia = "onyxia", mc = "mc", core = "mc", ubrs = "ubrs", bwl = "bwl", scholo = "scholo",
@@ -147,7 +240,7 @@ function W.Command(arg)
             local p = all[c.id]
             if p then
                 local short = c.id == "onyxia" and "ony" or c.id
-                print(string.format("  %s – %s: %s", short, L[c.name], p.done and L["Done"]
+                print(string.format("  %s - %s: %s", short, L[c.name], p.done and L["Done"]
                     or string.format("%d/%d %s %s", p.step, p.of, L["Next:"], L[p.nextText or "?"])))
             end
         end
@@ -179,4 +272,14 @@ function W.Probe()
         type(C and C.SetUserWaypoint) == "function" and type(_G.UiMapPoint) == "table" and "yes" or "no",
         type(_G.C_SuperTrack) == "table" and "yes" or "no", type(_G.TomTom) == "table" and "yes" or "no",
         #miss == 0 and "none" or table.concat(miss, ","))
+end
+
+if _G.CreateFrame then
+    local f = _G.CreateFrame("Frame")
+    for _, e in ipairs({ "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "QUEST_TURNED_IN" }) do f:RegisterEvent(e) end
+    local G = ns.Guard or function(_, fn) return fn end
+    f:SetScript("OnEvent", G("Way.OnEvent", function(_, e, q)
+        if not W.cur then return end
+        if W.Check(e == "QUEST_TURNED_IN" and q or nil) and ns.Attune and ns.Attune.TabRefresh then ns.Attune.TabRefresh() end
+    end))
 end
