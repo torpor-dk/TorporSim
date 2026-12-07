@@ -8,19 +8,23 @@ local S = {}
 ns.Settings = S
 
 local DEFAULTS = { sessionPanel = false, tips = true, tipsBeyond20 = false, queueAutoShow = true, calendarExport = true,
-    exportReminder = true, timerDefault = 30 }
+    exportReminder = true, timerDefault = 30,
+    guildLore = true, guildDrops = true, guildQuests = true, reduceMotion = false, fontScale = 100 }
 local TIMER_MIN, TIMER_MAX = 15, 120
 -- label, key for the options panel checkboxes
 local CHECKS = {
     { "sessionPanel", "Show the session panel at login" }, { "tips", "Tips for new players" },
     { "tipsBeyond20", "Show tips beyond level 20" }, { "queueAutoShow", "Show the craft queue beside the trade skill window" },
     { "calendarExport", "Send the game calendar with the export" }, { "exportReminder", "Remind me when my export is old" },
+    { "guildLore", "Guild data: zone lore toast on entering a new zone" }, { "guildDrops", "Guild data: drop rate line on item tooltips" },
+    { "guildQuests", "Guild data: quest chain lines on quest tooltips" }, { "reduceMotion", "Reduce motion (no fading toasts)" },
 }
 local NEWS = { -- ascending: { major*1000+minor, line }
     { 4011, "4.11: craft queue - queue recipes on aggro.torpor.dk and craft them from a panel beside the trade skill window." },
     { 4012, "4.12: calendar export - holidays, battleground weekends and raid resets go to the guild site." },
     { 4013, "4.13: /tsim session (panel, play timer), /tsim tips for new players, and /tsim options." },
     { 4014, "4.14: every boss kill now counts for guild challenges and achievements, no matter how many you kill (dungeon, raid and boss challenges)." },
+    { 4015, "4.15: one TorporSim window (/tsim guild open) with Dungeons & raids, Talents, Levelling, Challenges, Achievements and Calendar. Guild members: get TorporSim_Guild from aggro.torpor.dk for the data." },
 }
 
 local function now() return (_G.time or os.time)() end
@@ -46,7 +50,12 @@ function S.Get(key)
 end
 function S.Set(key, v)
     if DEFAULTS[key] == nil then return end
-    if key == "timerDefault" then v = math.max(TIMER_MIN, math.min(TIMER_MAX, math.floor(tonumber(v) or DEFAULTS[key]))) else v = v and true or false end
+    if key == "timerDefault" then v = math.max(TIMER_MIN, math.min(TIMER_MAX, math.floor(tonumber(v) or DEFAULTS[key])))
+    elseif key == "fontScale" then -- 90/100/115/130 %: the nearest step
+        local best = 100
+        for _, p in ipairs({ 90, 100, 115, 130 }) do if math.abs(p - (tonumber(v) or 100)) < math.abs(best - (tonumber(v) or 100)) then best = p end end
+        v = best
+    else v = v and true or false end
     db()[key] = v
     return v
 end
@@ -109,7 +118,7 @@ function S.OnEvent(e)
     if e == "PLAYER_ENTERING_WORLD" then
         if S.started then return end
         S.started = true
-        if _G.InterfaceOptions_AddCategory then pcall(build); pcall(S.Open, true) end
+        pcall(S.Register)
         S.WhatsNew()
         S.ExportReminder()
     elseif e == "PLAYER_REGEN_ENABLED" and S.started then S.ExportReminder() end
@@ -155,9 +164,27 @@ function S.Refresh()
     if S.slider then pcall(S.slider.SetValue, S.slider, S.Get("timerDefault")); if S.paint then pcall(S.paint, S.Get("timerDefault")) end end
 end
 
+-- Settings API (canvas category) when the client has it, else the deprecated InterfaceOptions category
+function S.Register()
+    local f = build()
+    if not f or S.cat or S.registered then return end
+    local St = _G.Settings
+    if type(St) == "table" and type(St.RegisterCanvasLayoutCategory) == "function" and type(St.RegisterAddOnCategory) == "function" then
+        local ok, cat = pcall(St.RegisterCanvasLayoutCategory, f, "TorporSim")
+        if ok and cat then pcall(St.RegisterAddOnCategory, cat); S.cat = cat; return end
+    end
+    if _G.InterfaceOptions_AddCategory then S.registered = pcall(_G.InterfaceOptions_AddCategory, f) end
+end
+
 function S.Open(registerOnly)
     local f = build()
     if not f then return say("settings panel is not available - settings live in TorporSimDB.settings") end
+    pcall(S.Register)
+    if registerOnly then return end
+    if S.cat and type(_G.Settings) == "table" and type(_G.Settings.OpenToCategory) == "function" then
+        local id = type(S.cat.GetID) == "function" and S.cat:GetID() or S.cat.ID or S.cat
+        if pcall(_G.Settings.OpenToCategory, id) then return end
+    end
     if _G.InterfaceOptions_AddCategory then
         if not S.registered then S.registered = pcall(_G.InterfaceOptions_AddCategory, f) end
         local open = _G.InterfaceOptionsFrame_OpenToCategory

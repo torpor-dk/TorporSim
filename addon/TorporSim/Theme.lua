@@ -197,4 +197,113 @@ function T.Accent(frame, side, size)
     return t
 end
 
+
+---------------------------------------------------------------- spacing, font objects, icons, rows, toast (docs/addon-ui-guide.md sections 2 and 12)
+T.SP = { 2, 4, 8, 12, 16, 24 } -- the 4 px grid; window padding 12, card padding 8, gap 8
+T.C.blue, T.C.warn = rgb("3FA7FF"), rgb("FF9F1C")
+local QUALITY = { [0] = "9D9D9D", "FFFFFF", "1EFF00", "0070DD", "A335EE", "FF8000", "E6CC80", "00CCFF" }
+function T.QualityColor(q)
+    q = tonumber(q)
+    local f = _G.C_Item and _G.C_Item.GetItemQualityColor
+    if q and type(f) == "function" then
+        local ok, r, g, b, hex = pcall(f, q)
+        if ok and type(r) == "number" then return { r, g, b, hex = type(hex) == "string" and hex:sub(-6) or string.format("%02X%02X%02X", r * 255 + 0.5, g * 255 + 0.5, b * 255 + 0.5) } end
+    end
+    return rgb(QUALITY[q or 1] or "FFFFFF")
+end
+
+-- font objects, created once; fontScale (90/100/115/130 %) resizes the objects, not the frames
+local FONTS = { { "TorporHead", 14, "head" }, { "TorporSection", 11, "head" }, { "TorporBody", 10, "GameFontHighlightSmall" }, { "TorporBodyBig", 12, "GameFontHighlight" },
+    { "TorporNum", 10, "GameFontHighlightSmall", "gold" }, { "TorporMuted", 10, "GameFontHighlightSmall", "muted" } }
+function T.ApplyFontScale(pct)
+    local k = (tonumber(pct) or 100) / 100
+    if not _G.CreateFont then return end
+    for _, f in ipairs(FONTS) do
+        pcall(function()
+            local o = _G[f[1]] or _G.CreateFont(f[1])
+            local base = f[3] == "head" and _G.GameFontNormalLarge or _G[f[3]]
+            if base and o.CopyFontObject then o:CopyFontObject(base) end
+            local path, _, flags = o:GetFont()
+            if f[3] == "head" then path = T.FONT_HEAD end
+            if path then
+                local ok = pcall(o.SetFont, o, path, f[2] * k, flags or "")
+                if not ok and base then o:CopyFontObject(base) end
+            end
+            local c = f[4] and T.C[f[4]]
+            if c then o:SetTextColor(c[1], c[2], c[3]) end
+        end)
+    end
+end
+if _G.CreateFont then T.ApplyFontScale(100) end
+
+-- icon (default 20) with a 1 px quality-coloured edge: ic.tex, ic:SetItem(texture, quality)
+function T.Icon(parent, size)
+    size = size or 20
+    local f = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    f:SetSize(size, size)
+    T.Backdrop(f, T.C.bg, T.C.border)
+    f.tex = f:CreateTexture(nil, "ARTWORK")
+    f.tex:SetPoint("TOPLEFT", 1, -1); f.tex:SetPoint("BOTTOMRIGHT", -1, 1)
+    f.tex:SetTexCoord(.08, .92, .08, .92)
+    function f.SetItem(self, texture, quality)
+        self.tex:SetTexture(texture or "Interface\\Icons\\INV_Misc_QuestionMark")
+        local c = quality and T.QualityColor(quality) or T.C.border
+        if self.SetBackdropBorderColor then self:SetBackdropBorderColor(c[1], c[2], c[3], 1) end
+    end
+    return f
+end
+
+-- list row (22 px): icon 16, name, muted detail, right-aligned number; zebra via row.zebra; row:Bind(spec) draws one spec
+function T.Row(parent, h)
+    h = h or 22
+    local r = CreateFrame("Button", nil, parent)
+    r:SetHeight(h)
+    r.bg = T.Fill(r, { T.C.panel2[1], T.C.panel2[2], T.C.panel2[3], 0.4 }, "BACKGROUND"); r.bg:SetAllPoints(); r.bg:Hide()
+    local hl = T.Fill(r, { 1, 1, 1, 0.06 }, "HIGHLIGHT"); hl:SetAllPoints()
+    r.icon = T.Icon(r, 16); r.icon:SetPoint("LEFT", 8, 0)
+    r.val = r:CreateFontString(nil, "OVERLAY", "TorporNum"); r.val:SetPoint("RIGHT", -8, 0); r.val:SetJustifyH("RIGHT"); r.val:SetWidth(96)
+    r.name = r:CreateFontString(nil, "OVERLAY", "TorporBody"); r.name:SetJustifyH("LEFT"); r.name:SetWordWrap(false)
+    r.sub = r:CreateFontString(nil, "OVERLAY", "TorporMuted"); r.sub:SetJustifyH("LEFT"); r.sub:SetWordWrap(false)
+    r.name:SetPoint("LEFT", r.icon, "RIGHT", 6, 0); r.name:SetWidth(210)
+    r.sub:SetPoint("LEFT", r.name, "RIGHT", 6, 0); r.sub:SetPoint("RIGHT", r.val, "LEFT", -6, 0)
+    r:SetScript("OnEnter", function(self)
+        if self.tip and _G.GameTooltip then
+            _G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            for i, l in ipairs(self.tip) do if l and l ~= "" then if i == 1 then _G.GameTooltip:AddLine(l, 1, 1, 1, true) else _G.GameTooltip:AddLine(l, 0.6, 0.63, 0.68, true) end end end
+            _G.GameTooltip:Show()
+        end
+    end)
+    r:SetScript("OnLeave", function() if _G.GameTooltip then _G.GameTooltip:Hide() end end)
+    return r
+end
+
+-- toast: top centre 320x56, fades in 0.2 s, holds 4 s, fades out 0.4 s (AnimationGroup, no OnUpdate); reduce = no animation, plain timer
+function T.Toast(title, text, reduce)
+    if not _G.CreateFrame then return end
+    local f = T.toast
+    if not f then
+        f = T.Panel(_G.UIParent, T.C.bg, T.C.border)
+        f:SetSize(320, 56); f:SetPoint("TOP", _G.UIParent, "TOP", 0, -120); f:SetFrameStrata("DIALOG"); f:EnableMouse(false)
+        T.Accent(f, "LEFT", 3)
+        f.title = T.Heading(f, "", 12); f.title:SetPoint("TOPLEFT", 12, -8); f.title:SetPoint("RIGHT", -8, 0)
+        f.text = T.Text(f, "", T.C.muted); f.text:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -4); f.text:SetPoint("RIGHT", -8, 0); f.text:SetWordWrap(true)
+        if f.CreateAnimationGroup then
+            local ag = f:CreateAnimationGroup()
+            local a1 = ag:CreateAnimation("Alpha"); a1:SetFromAlpha(0); a1:SetToAlpha(1); a1:SetDuration(0.2); a1:SetOrder(1)
+            local a2 = ag:CreateAnimation("Alpha"); a2:SetFromAlpha(1); a2:SetToAlpha(0); a2:SetStartDelay(4); a2:SetDuration(0.4); a2:SetOrder(2)
+            ag:SetScript("OnFinished", function() f:Hide() end)
+            f.ag = ag
+        end
+        T.toast = f
+    end
+    f.title:SetText(title or ""); f.text:SetText(text or "")
+    f:SetAlpha(1); f:Show()
+    f.gen = (f.gen or 0) + 1
+    local gen = f.gen
+    if f.ag then f.ag:Stop() end
+    if f.ag and not reduce then f.ag:Play()
+    elseif _G.C_Timer and _G.C_Timer.After then _G.C_Timer.After(4.5, function() if f.gen == gen then f:Hide() end end) end
+    return f
+end
+
 return T

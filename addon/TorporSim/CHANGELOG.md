@@ -1,5 +1,11 @@
 # TorporSim changelog
 
+## 4.15.0 (2026-12-07)
+- One TorporSim window (`/tsim guild open`) with tabs: Dungeons & raids (bosses, loot, drop rates, quest-chain starts), Talents (our sims' best build first, then popular builds with point order), Levelling (next route steps for your level), Challenges (this week and month, with progress), Achievements (what's next for you) and Calendar (EU raid reset and guild events).
+- Zone lore when you enter a new zone, quest-chain lines on quest tooltips, drop-rate lines on item tooltips (each can be turned off).
+- The data comes in a separate addon, TorporSim_Guild, which guild members download from aggro.torpor.dk (log in and link a guild character). Without it these tabs stay empty and TorporSim works as before.
+- Settings use the game's modern options panel; new font size setting and "reduce motion".
+
 ## 4.14.1 (2026-12-07)
 - Shen'dralas is a contested zone (open to Alliance and Horde through the Valley of Bones), no longer listed as Horde: where-to-quest suggests it to Alliance players at levels 41-43.
 

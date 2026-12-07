@@ -642,7 +642,12 @@ local CMDS = {
   { "Export & import", { "export" }, "/tsim export", "export your character (TSIM-CHAR1 string) for wowsim.torpor.dk and the guild site", function() exportNow2({}) end },
   { "Export & import", { "raid" }, "/tsim raid", "inspect raid/party members in range and export them all (TSIM-RAID1)", loaded("Raid", function(m) return m.Start() end) },
   { "Export & import", { "ah" }, "/tsim ah [2]", "auction house scan (AH open; one every 15 min), else the last scan", loaded("AH", function(m, r) return m.Command(r) end), true },
-  { "Export & import", { "guild" }, "/tsim guild [2]", "guild roster incl. offline members for aggro.torpor.dk", loaded("Guild", function(m, r) return m.Command(r) end), true },
+  { "Export & import", { "guild" }, "/tsim guild [2|data]", "guild roster incl. offline members for aggro.torpor.dk; 'data' opens the TorporSim_Guild pages", function(r)
+    local w = r:match("^(%a+)")
+    if w == "data" or w == "open" or w == "status" or w == "info" or w == "font" then return loaded("GD", function(m, x) return m.Command(x) end)(r) end
+    if r ~= "" and not r:match("^%d+$") then return print(L["Unknown command, type /tsim help"]) end
+    return loaded("Guild", function(m, x) return m.Command(x) end)(r)
+  end },
   { "Export & import", { "war" }, "/tsim war [2]", "Warlords Forever PvP lists for aggro.torpor.dk", loaded("War", function(m, r) return m.Command(r) end), true },
   { "Export & import", { "all", "officer" }, "/tsim all [2]", "everything in one string for aggro.torpor.dk (TSIM-ALL1)", loaded("All", function(m, r) return m.Command(r) end), true },
   { "Export & import", { "import" }, "/tsim import", "paste a plan string (TSIM-PLAN1) or a craft queue", function() return UI.ShowImport() end },
