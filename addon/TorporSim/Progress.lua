@@ -251,6 +251,7 @@ function P.Export()
         p.trainer = { at = tr.at, services = tail(tr.services, 150) }
     end
     p.kills = tail(g.kills, 200)
+    if ns.Log and ns.Log.KillTotals then local ok, t = pcall(ns.Log.KillTotals); if ok and #t > 0 then p.killTotals = t end end
     p.loot = tail(g.loot, 300)
     p.xpZones = tail(g.xpZones, 300)
     p.items = items(g.bank)

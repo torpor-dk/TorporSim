@@ -20,6 +20,7 @@ local NEWS = { -- ascending: { major*1000+minor, line }
     { 4011, "4.11: craft queue - queue recipes on aggro.torpor.dk and craft them from a panel beside the trade skill window." },
     { 4012, "4.12: calendar export - holidays, battleground weekends and raid resets go to the guild site." },
     { 4013, "4.13: /tsim session (panel, play timer), /tsim tips for new players, and /tsim options." },
+    { 4014, "4.14: every boss kill now counts for guild challenges and achievements, no matter how many you kill (dungeon, raid and boss challenges)." },
 }
 
 local function now() return (_G.time or os.time)() end

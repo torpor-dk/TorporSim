@@ -1,5 +1,8 @@
 # TorporSim changelog
 
+## 4.14.0 (2026-12-07)
+- Boss kills are now also kept as lifetime totals per dungeon/raid and boss (never trimmed), sent with the export as killTotals. The guild site's new Dungeon and Raid challenges (kill a named boss, every boss of a dungeon, bosses in The Barrow Deeps / Hyjal Summit / Onyxia's Lair) count from these, so sweats past 200 kills keep counting. The totals start from the kills already logged.
+
 ## 4.13.0 (2026-12-07)
 - /tsim session: a small movable panel with this login's time, XP and XP/hour, time to level, rested %, quests, kills, gold, loot and deaths; personal records with a "New record!" line; /tsim session 30 sets a gentle play timer (nudge at 5 minutes left and at the end). The last session and a 60-session history go to the guild site.
 - /tsim tips on|off: one-line hints for new players (default on below level 20): training, repair, full bags, hearthstone in a capital, full rested XP, zones too hard for you. At most one every 2 minutes, never in combat.

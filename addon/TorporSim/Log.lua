@@ -1,6 +1,7 @@
 -- TorporSim: event recorders into TorporSimCharDB.log, read by Progress.lua. Lua 5.1 only.
 -- log = { kills = {{name,zone,at}}, loot = {{id,zone,src?,at}}, xpZones = {{zone,lvl,xp,secs,day}},
---         trainer = { at, services = {{name,rank,level,cost}} }, bank = {{id,n,count,cons?}} }.
+--         trainer = { at, services = {{name,rank,level,cost}} }, bank = {{id,n,count,cons?}},
+--         killTotals = { ["zone\tname"] = n } (4.14: lifetime boss kills, never trimmed; seeded once from the kills list) }.
 -- Capped (oldest dropped first) and only the last 30 days of kills/loot/xpZones kept. Every client call is under pcall;
 -- the event handlers only append to tables (no work beyond that in combat). Kills: ENCOUNTER_END only.
 local _, ns = ...
@@ -33,6 +34,12 @@ local function db()
         if type(g[k]) ~= "table" then g[k] = {} end
     end
     if type(g.trainer) ~= "table" then g.trainer = { services = {} } end
+    if type(g.killTotals) ~= "table" then -- first run on 4.14: count the kills already logged
+        g.killTotals = {}
+        for _, v in ipairs(g.kills) do
+            if type(v) == "table" and v.name then local key = tostring(v.zone or "") .. "\t" .. tostring(v.name); g.killTotals[key] = (g.killTotals[key] or 0) + 1 end
+        end
+    end
     return g
 end
 
@@ -121,8 +128,10 @@ end
 local H = {}
 function H.ENCOUNTER_END(_, name, _, _, success)
     if success ~= 1 then return end
-    local k = db().kills
-    k[#k + 1] = { name = name, zone = zone(), at = now() }
+    local g, z = db(), zone()
+    g.kills[#g.kills + 1] = { name = name, zone = z, at = now() }
+    local key = z .. "\t" .. tostring(name)
+    if g.killTotals[key] or ns.Log.KeyCount() < 1500 then g.killTotals[key] = (g.killTotals[key] or 0) + 1 end -- bounded SavedVariables: new zone/boss keys stop at 1500
 end
 function H.CHAT_MSG_LOOT(msg, _, _, _, _, _, _, _, _, _, _, guid)
     if type(msg) ~= "string" then return end
@@ -154,3 +163,17 @@ if _G.CreateFrame then
     f:SetScript("OnEvent", function(_, e, ...) L.OnEvent(e, ...) end)
     L.frame = f
 end
+
+-- {{zone, name, n}} for the export: lifetime boss kills, biggest first, max 600
+function L.KillTotals()
+    local out = {}
+    for key, n in pairs(db().killTotals) do
+        local z, name = key:match("^(.-)\t(.*)$")
+        if name and name ~= "" and tonumber(n) and n >= 1 then out[#out + 1] = { zone = z, name = name, n = n } end
+    end
+    table.sort(out, function(a, b) if a.n ~= b.n then return a.n > b.n end; return a.zone .. a.name < b.zone .. b.name end)
+    while #out > 600 do table.remove(out) end
+    return out
+end
+
+function L.KeyCount() local c = 0; for _ in pairs(db().killTotals) do c = c + 1 end; return c end
