@@ -34,10 +34,10 @@ local function setup(o)
     local gear = o.gear or { [10] = 500 }
     _G.GetInventoryItemLink = function(_, s) local id = gear[s]; return id and ("|Hitem:" .. id .. ":0:0:0:0:0:0:0:60|h[x]|h") end
     local ns = {}
-    for _, f in ipairs({ "Json", "Export", "Track", "Import", "Wanted", "UI", "Panels", "Data" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
-    ns.ItemData = o.data or { "500;hands;10;leather;;agi=5;Quest: Old", "501;hands;15;leather;;agi=9;The Deadmines – Rhahk'Zor",
-        "502;head;15;cloth;;int=9;The Deadmines – Rhahk'Zor", "503;chest;15;leather;;agi=20;The Deadmines – Edwin VanCleef",
-        "504;feet;15;leather;;sta=1;The Deadmines – Edwin VanCleef", "505;hands;15;plate;;str=50;Quest: Plate" }
+    for _, f in ipairs({ "Json", "Theme", "Export", "Track", "Import", "Wanted", "UI", "Panels", "Data" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
+    ns.ItemData = o.data or { "500;hands;10;leather;;agi=5;Quest: Old", "501;hands;15;leather;;agi=9;The Deadmines - Rhahk'Zor",
+        "502;head;15;cloth;;int=9;The Deadmines - Rhahk'Zor", "503;chest;15;leather;;agi=20;The Deadmines - Edwin VanCleef",
+        "504;feet;15;leather;;sta=1;The Deadmines - Edwin VanCleef", "505;hands;15;plate;;str=50;Quest: Plate" }
     ns.Instances = { [1581] = { "The Deadmines", { { 644, "Rhahk'Zor", { 501, 502 } }, { 639, "Edwin VanCleef", { 503, 504 } } } } }
     for _, f in ipairs({ "Overlay", "Level", "Tracker", "Chars" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
     _G.TorporSim = ns

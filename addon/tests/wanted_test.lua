@@ -124,11 +124,11 @@ function T.test_tooltip_lines_split()
     assert(ns.ImportPlan(fixture()))
     local l1, l2 = ns.TooltipLines(12141)
     assert(l1:find("TorporSim: #1 for Main Hand, +119 EP (+7 over yours)", 1, true), l1)
-    assert(l2:find("— drops from Boss", 1, true), l2)
+    assert(l2:find("- drops from Boss", 1, true), l2)
     local mine1, mine2 = ns.TooltipLines(12142)
     assert(mine2 == "(you have it)", mine2)
     local c = ns.TooltipLine(12141)
-    assert(c:find(" EP — drops from Boss", 1, true) and not c:find("over yours", 1, true), c)
+    assert(c:find(" EP - drops from Boss", 1, true) and not c:find("over yours", 1, true), c)
     assert(ns.TooltipLines(1) == nil)
     -- options
     TorporSimDB.ui = { tip = "off" }
@@ -141,8 +141,8 @@ function T.test_source_text()
     local ns = setup({})
     assert(ns.ImportPlan(fixture()))
     local s = ns.Source(12002) -- chance 153
-    assert(s:find("Zone2017 – Boss9001 (15.3%)", 1, true), s)
-    assert(ns.Source(12001) == "Zone1581 – Boss9000", ns.Source(12001))
+    assert(s:find("Zone2017 - Boss9001 (15.3%)", 1, true), s)
+    assert(ns.Source(12001) == "Zone1581 - Boss9000", ns.Source(12001))
     assert(ns.Source(1) == nil)
 end
 

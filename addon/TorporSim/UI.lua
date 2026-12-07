@@ -341,8 +341,15 @@ local function countOf(k)
 end
 UI.CountOf = countOf
 
+-- the count column takes room from the label only while it has text (a page without a count gets the whole row)
+local function setCount(b, txt)
+  b.count:SetText(txt)
+  b.label:ClearAllPoints(); b.label:SetPoint("LEFT", 12, 0); b.label:SetPoint("RIGHT", txt ~= "" and -44 or -8, 0)
+end
+UI.NAV_CHARS = { counted = 12, plain = 17 } -- label length that fits the 150 px list at 12 px type (tests check every page)
+
 function UI.updateCounts()
-  for _, b in ipairs(tabBtns) do if b:IsShown() and b.key then b.count:SetText(countOf(b.key)) end end
+  for _, b in ipairs(tabBtns) do if b:IsShown() and b.key then setCount(b, countOf(b.key)) end end
 end
 
 local function pageButton(parent, i)
@@ -356,6 +363,11 @@ local function pageButton(parent, i)
   b.label = T.Text(b, "", T.C.text, true); b.label:SetPoint("LEFT", 12, 0); b.label:SetPoint("RIGHT", -44, 0)
   b.label:SetWordWrap(false)
   b.count = T.Text(b, "", T.C.gold); b.count:SetPoint("RIGHT", -8, 0); b.count:SetJustifyH("RIGHT"); b.count:SetWidth(40)
+  b:SetScript("OnEnter", function(self) -- the full page name, for any label the list cuts short
+    local g = _G.GameTooltip
+    if g and self.key and tabs[self.key] and #tostring(tabs[self.key].label) > 11 then g:SetOwner(self, "ANCHOR_RIGHT"); g:AddLine(tabs[self.key].label, 1, 1, 1); g:Show() end
+  end)
+  b:SetScript("OnLeave", function() if _G.GameTooltip then _G.GameTooltip:Hide() end end)
   return b
 end
 
@@ -368,7 +380,7 @@ local function layoutTabs()
     local b = tabBtns[i] or pageButton(UI.side, i)
     tabBtns[i] = b
     b.key = k
-    b.label:SetText(tabs[k].label); b.count:SetText(countOf(k)); b:Show()
+    b.label:SetText(tabs[k].label); setCount(b, countOf(k)); b:Show()
     b:SetScript("OnClick", function() select(k) end)
   end
   setActive()
@@ -421,7 +433,7 @@ local function tabsBox()
   local t = T.Heading(f, L["Pages"], 13); t:SetPoint("TOPLEFT", 10, -10)
   local hint = T.Text(f, L["Tick the pages to show; arrows move them."], T.C.muted); hint:SetPoint("TOPLEFT", 10, -30); hint:SetWidth(220)
   local rows = {}
-  for i = 1, 10 do
+  local function makeRow(i) -- one row per page, made when the list needs it (the list grows with the pages installed)
     local y = -50 - (i - 1) * 22
     local cb = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
     cb:SetSize(22, 22); cb:SetPoint("TOPLEFT", 8, y)
@@ -437,6 +449,8 @@ local function tabsBox()
   UI.tabsRefresh = function()
     local list = {}
     for _, k in ipairs(allKeys()) do if k ~= "io" then list[#list + 1] = k end end
+    for i = #rows + 1, #list do makeRow(i) end
+    f:SetHeight(50 + #list * 22 + 44) -- hint + every row + the Reset button: never cut off
     for i, r in ipairs(rows) do
       local k = list[i]
       for _, w in ipairs({ r.cb, r.up, r.dn }) do if k then w:Show() else w:Hide() end end
@@ -506,6 +520,10 @@ local function window()
   close.tip = L["Close (Esc)"]
   local tb = T.Button(bar, L["Pages"], 64, UI.ToggleTabsBox, false, 20); tb:SetPoint("RIGHT", close, "LEFT", -4, 0)
   tb.tip = L["Show, hide or reorder the pages in the list on the left"]
+  local fbb = T.Button(bar, L["Feedback"], 70, function() if ns.Feedback then ns.Feedback.Prompt() end end, false, 20); fbb:SetPoint("RIGHT", tb, "LEFT", -4, 0)
+  fbb.tip = L["Tell us what to improve (John, the addon, the site)"]
+  local jb = T.Button(bar, "John", 50, function() if ns.John then ns.John.Open() end end, false, 20); jb:SetPoint("RIGHT", fbb, "LEFT", -4, 0)
+  jb.tip = L["Ask John (/john <question>)"]
   local pos = ui().pos
   if type(pos) == "table" and type(pos[1]) == "string" then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else f:SetPoint("CENTER") end
   f:RegisterForDrag("LeftButton")
@@ -662,6 +680,13 @@ local CMDS = {
     if not v then return print(L["TorporSim: scale must be a number from 0.6 to 1.4, e.g. /tsim scale 0.9"]) end
     return print(string.format(L["TorporSim: window scale %.2f"], v))
   end },
+  { "Settings", { "comms", "net" }, "/tsim comms [net|relay on|off]", "guildmate comms: what is on, and the switches (everything is off until you say yes)", loaded("Consent", function(m, r) return m.Command(r) end) },
+  { "Settings", { "relay" }, "/tsim relay [now]", "relay my progress through a guildmate running TorporSync", loaded("Relay", function(m, r) return m.Command(r) end) },
+  { "Settings", { "feedback" }, "/tsim feedback <text>", "feedback about John, the addon or the site (goes with your export, or relayed)", function(r)
+    if not ns.Feedback then return print(L["Not loaded"]) end
+    if r == "" then return ns.Feedback.Prompt() end
+    return ns.Feedback.Command(r)
+  end },
   { "Settings", { "tabs" }, "/tsim tabs", "reset hidden/moved tabs", function() return UI.ResetTabs() end },
   { "Settings", { "minimap" }, "/tsim minimap", "show/hide the minimap button", function() toggleMinimap(); if UI.optMap then UI.optMap:SetChecked(ui().minimap) end end },
   { "Settings", { "probe" }, "/tsim probe", "check client APIs", function() return UI.Show(UI.Probe()) end },
@@ -675,6 +700,8 @@ local CMDS = {
   { "Windows & guides", { "talents" }, "/tsim talents", "talents", opens("talents") },
   { "Windows & guides", { "attune" }, "/tsim attune", "attunements and keys", opens("attune") },
   { "Windows & guides", { "way" }, "/tsim way [ony]", "next attunement steps; a waypoint to a step", loaded("Way", function(m, r) return m.Command(r) end) },
+  { "Windows & guides", { "john" }, "/tsim john [question]", "ask John (also /john <question>): the answer opens in the John window", loaded("John", function(m, r) return m.Slash(r) end) },
+  { "Windows & guides", { "guide" }, "/tsim guide [next|back|clear|history]", "the guide John sent: step list, map pin, auto-advance (paste a TSIM-GUIDE1 string to start one)", loaded("Guide", function(m, r) return m.Command(r) end) },
   { "Windows & guides", { "tracker" }, "/tsim tracker", "dungeon tracker", loaded("Tracker", function(m) return m.Toggle() end) },
   { "Windows & guides", { "run" }, "/tsim run [2]", "end-of-run card (the one before with 2; last 10 kept)", function(r)
     if not ns.Tracker then return print(L["Not loaded"]) end

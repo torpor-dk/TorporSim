@@ -174,4 +174,23 @@ function T.test_upgrades_tab_builds_and_renders()
     assert(#flat >= 17 and flat[18].kind == "header" and flat[18].text == "Soon (levels 25-29)", tostring(flat[18] and flat[18].text))
 end
 
+function T.test_list_fill_grows_rows_with_height()
+    local ns = setup()
+    local h = 180
+    local made = 0
+    local list = ns.Panels.NewList(newFrame(), nil, 3, 36, function() made = made + 1; return newFrame() end, function(r, i) r.text = i end, 0, 0, 300)
+    local sf = list.sf
+    sf.GetHeight = function() return h end
+    list.fill(22, 30)
+    assert(#list.rows == 5 and made == 5, #list.rows)
+    list.update(20)
+    local shown = 0
+    for _, r in ipairs(list.rows) do if r.shown then shown = shown + 1 end end
+    assert(shown == 5, shown)
+    h = 72; sf.scripts.OnSizeChanged(sf)
+    shown = 0
+    for _, r in ipairs(list.rows) do if r.shown then shown = shown + 1 end end
+    assert(shown == 2 and #list.rows == 5, shown)
+end
+
 return T

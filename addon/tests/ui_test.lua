@@ -36,7 +36,7 @@ end
 
 function T.test_slash_export_in_edit()
     local ns = setup()
-    ns.UI.Slash("")
+    ns.UI.Slash("export")
     assert(ns.UI.edit.text:find("^TSIM%-CHAR1:[%w+/=]+%.%x%x%x%x%x%x%x%x$"), tostring(ns.UI.edit.text))
     assert(SLASH_TORPORSIM1 == "/tsim" and SlashCmdList.TORPORSIM)
 end
@@ -68,7 +68,7 @@ function T.test_unknown_arg_prints_help_no_export()
     ns.BuildExport = function() called = true; return "X" end
     ns.UI.Slash("nonsense")
     local n0 = #printed; _G.print = realPrint
-    assert(not called and n0 >= 6, n0)
+    assert(not called and n0 == 1 and printed[1]:find("Unknown command"), n0)
     _G.print = function(...) printed[#printed + 1] = table.concat({ ... }, " ") end
     printed = {}; ns.UI.Slash("hjælp"); local n = #printed
     _G.print = realPrint; assert(n >= 6)
@@ -99,18 +99,26 @@ function T.test_minimap_button_created_on_login()
     assert(ns.UI.button)
 end
 
-function T.test_missing_tab_template_falls_back()
+function T.test_sidebar_lists_pages_with_counts_and_marks_active()
     local ns = setup()
-    local seen = {}
-    _G.CreateFrame = function(_, name, _, tpl)
-        seen[#seen + 1] = tpl or false
-        if tpl == "CharacterFrameTabButtonTemplate" then error("no such template") end
-        return newFrame()
-    end
+    ns.UI.AddTab("gear", "Sim plan", function() end, function() end, function() return "3/16" end)
+    ns.UI.AddTab("bad", "Broken count", function() end, function() end, function() error("x") end)
+    ns.UI.Open("gear")
+    local keys = ns.UI.TabKeys()
+    assert(keys[#keys] == "io", "Import/Export last")
+    assert(ns.UI.CountOf("gear") == "3/16" and ns.UI.CountOf("bad") == "" and ns.UI.CountOf("io") == "")
+    assert(ns.UI.side, "sidebar")
+end
+
+function T.test_plan_line_never_shows_question_marks()
+    local ns = setup()
+    assert(ns.UI.PlanLine({ char = "Maltahl", spec = "shaman-enhancement" }) == "Plan: Maltahl · shaman-enhancement")
+    assert(ns.UI.PlanLine({ char = "Maltahl", spec = "x", at = "2026-12-05" }) == "Plan: Maltahl · x · imported 2026-12-05")
+    assert(not ns.UI.PlanLine({ char = "?", at = "?" }):find("?", 1, true))
     ns.UI.Open("io")
-    local ok
-    for _, t in ipairs(seen) do if t == "PanelTabButtonTemplate" then ok = true end end
-    assert(ok, "fallback template used")
+    TorporSimDB.plan = { meta = { char = "Maltahl", spec = "enh" } }
+    ns.UI.Refresh()
+    assert(not ns.UI.header.text:find("?", 1, true) and ns.UI.footer.text == "", ns.UI.footer.text)
 end
 
 function T.test_tab_build_error_is_retried_not_cached()
@@ -135,7 +143,7 @@ end
 function T.test_probe_lists_new_dependencies()
     local ns = setup()
     local s = ns.UI.Probe()
-    for _, k in ipairs({ "TooltipDataProcessor", "Item:", "LootFrame_Update", "ContainerFrame_Update", "GroupLootFrame1", "CharacterFrameTabButtonTemplate", "SearchBoxTemplate" }) do
+    for _, k in ipairs({ "TooltipDataProcessor", "Item:", "LootFrame_Update", "ContainerFrame_Update", "GroupLootFrame1", "BackdropTemplate", "SearchBoxTemplate" }) do
         assert(s:find(k, 1, true), k)
     end
 end

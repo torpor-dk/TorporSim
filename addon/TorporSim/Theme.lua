@@ -214,6 +214,7 @@ end
 
 -- font objects, created once; fontScale (90/100/115/130 %) resizes the objects, not the frames
 local FONTS = { { "TorporHead", 14, "head" }, { "TorporSection", 11, "head" }, { "TorporBody", 10, "GameFontHighlightSmall" }, { "TorporBodyBig", 12, "GameFontHighlight" },
+    { "TorporBodyLarge", 14, "GameFontHighlight" },
     { "TorporNum", 10, "GameFontHighlightSmall", "gold" }, { "TorporMuted", 10, "GameFontHighlightSmall", "muted" } }
 function T.ApplyFontScale(pct)
     local k = (tonumber(pct) or 100) / 100
@@ -275,6 +276,40 @@ function T.Row(parent, h)
     end)
     r:SetScript("OnLeave", function() if _G.GameTooltip then _G.GameTooltip:Hide() end end)
     return r
+end
+
+-- resizable frame with a bottom-right grip (the game moves the edge, no OnUpdate of ours). SetResizeBounds on the current clients,
+-- SetMinResize/SetMaxResize on older ones; onDone(w, h) after a resize. Returns the grip, or nil when frames cannot be resized.
+function T.SizeGrip(f, minW, minH, maxW, maxH, onDone)
+    if not (f and f.SetResizable) then return nil end
+    pcall(f.SetResizable, f, true)
+    if f.SetResizeBounds then pcall(f.SetResizeBounds, f, minW, minH, maxW, maxH)
+    else
+        if f.SetMinResize then pcall(f.SetMinResize, f, minW, minH) end
+        if f.SetMaxResize then pcall(f.SetMaxResize, f, maxW, maxH) end
+    end
+    local grip = CreateFrame("Button", nil, f)
+    grip:SetSize(16, 16); grip:SetPoint("BOTTOMRIGHT", -2, 2)
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetScript("OnMouseDown", function() pcall(f.StartSizing, f, "BOTTOMRIGHT") end)
+    grip:SetScript("OnMouseUp", function()
+        pcall(f.StopMovingOrSizing, f)
+        local w, h = tonumber(f:GetWidth()), tonumber(f:GetHeight())
+        if w and h and onDone then onDone(math.floor(w + 0.5), math.floor(h + 0.5)) end
+    end)
+    return grip
+end
+
+-- window open: alpha 0 -> 1 in 0.15 s (AnimationGroup, no OnUpdate); nothing when reduce-motion is on
+function T.FadeIn(f, reduce)
+    if reduce or not f.CreateAnimationGroup then return end
+    if not f.fadeAG then
+        local ag = f:CreateAnimationGroup()
+        local a = ag:CreateAnimation("Alpha"); a:SetFromAlpha(0); a:SetToAlpha(1); a:SetDuration(0.15); a:SetOrder(1)
+        f.fadeAG = ag
+    end
+    f.fadeAG:Stop(); f.fadeAG:Play()
 end
 
 -- toast: top centre 320x56, fades in 0.2 s, holds 4 s, fades out 0.4 s (AnimationGroup, no OnUpdate); reduce = no animation, plain timer

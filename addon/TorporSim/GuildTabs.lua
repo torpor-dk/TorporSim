@@ -1,4 +1,4 @@
--- TorporSim: the six guild pages of the main window (Dungeons & raids, Talents, Levelling, Challenges, Achievements, Calendar). All drawing; the
+-- TorporSim: the six guild pages of the main window (Dungeons, Talents, Levelling, Challenges, Achievements, Calendar). All drawing; the
 -- numbers come from GuildData.lua (GD.Model). One shared page shape: head line, up to two buttons, a scroll list of T.Row rows. Without
 -- TorporSim_Guild a page shows GD.INSTALL and nothing else. Pages are built on first show; refresh is event-driven (no OnUpdate).
 local _, ns = ...
@@ -9,7 +9,7 @@ ns.GuildTabs = GT
 local L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
 
 local PAGES = {
-    { "gdungeons", "Dungeons & raids", "dungeons" }, { "gtalents", "Talents (guild)", "talents" }, { "glevel", "Levelling route", "level" },
+    { "gdungeons", "Dungeons", "dungeons" }, { "gtalents", "Talents (guild)", "talents" }, { "glevel", "Levelling route", "level" },
     { "gchallenges", "Challenges", "challenges" }, { "gachievements", "Achievements", "achievements" }, { "gcalendar", "Calendar", "calendar" },
 }
 GT.PAGES = PAGES
@@ -37,9 +37,12 @@ local function bind(row, d, i)
     local ind = (d.ind or 0) * 14
     row.icon:ClearAllPoints(); row.icon:SetPoint("LEFT", 8 + ind, 0)
     row.name:SetWidth(210 - ind)
-    row.tip = d.tip
-    if d.k == "sec" then
+    -- hover shows the full text of a row the columns cut short (a row's own tip wins)
+    row.tip = d.tip or (((d.sub and d.sub ~= "") or #tostring(d.name) > 28) and { d.name, d.sub } or nil)
+    if d.k == "sec" then -- a heading has no other columns: it takes the whole row
         row.icon:Hide(); row.sub:SetText(""); row.val:SetText("")
+        row.name:SetWidth(math.max(210 - ind, (tonumber(row:GetWidth()) or 0) - 24 - ind))
+        if not d.tip and #tostring(d.name) > 60 then row.tip = { d.name } end
         row.name:SetText(d.name); T.SetColor(row.name, T.C.gold); return
     end
     local c = T.C.text
@@ -108,7 +111,7 @@ local function count(page)
         local GD = ns.GD
         if page[3] ~= "dungeons" or not GD then return nil end
         local d = GD.Data()
-        return d and tostring(#(d.inst or {})) or nil
+        return d and tostring(#GD.Instances(d, GD.Faction())) or nil
     end
 end
 

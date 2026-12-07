@@ -360,6 +360,7 @@ function ns.BuildExport(opts)
         professions = safe(function() return ns.Professions and ns.Professions.Export() end, nil), -- Professions.lua
         attune = safe(function() return ns.Attune and ns.Attune.Export() end, nil), -- Attune.lua
         progress = safe(function() return ns.Progress and ns.Progress.Export() end, nil), -- Progress.lua
+        feedback = safe(function() return ns.Feedback and ns.Feedback.Export() end, nil), -- Relay.lua (/tsim feedback)
     }
     local list = safe(collect_bags, {})
     for _, link in ipairs(opts.items or {}) do

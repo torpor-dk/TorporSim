@@ -288,6 +288,10 @@ function P.Row(parent)
         local id = d and (d.right or d.left)
         if id and _G.GameTooltip then
             _G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); _G.GameTooltip:SetHyperlink("item:" .. id)
+            if d.right and d.left then -- the worn item's full name too (its column is cut short in the row)
+                local n = getItem(d.left)
+                if n then _G.GameTooltip:AddLine(string.format(L["Now: %s"], n), 0.6, 0.63, 0.68, true) end
+            end
             if d.tip then _G.GameTooltip:AddLine(d.tip, 0.6, 0.63, 0.68, true) end
             _G.GameTooltip:Show()
         end
@@ -409,12 +413,14 @@ local function slotData(r)
         d.sub = ent and ent.src
         if r.gain then d.gain, d.gainColor = snum(r.gain) .. " EP", GREEN
         elseif r.behind2H then d.gain, d.gainColor = L["You wield a two-hander"], GREY
-        elseif ent then d.gain = num(ent.ep) .. " EP " .. L["(not in top list)"] end
+        elseif ent then d.gain = num(ent.ep) .. " EP*"; d.tip = num(ent.ep) .. " EP " .. L["(not in top list)"] end -- the column is 104 px: the long wording goes in the tooltip
     else
         d.gain, d.gainColor = L["Best"], GOLD
     end
     return d
 end
+
+P.SlotData = slotData
 
 local function entryData(r, e)
     local set = plan() and plan().set or {}

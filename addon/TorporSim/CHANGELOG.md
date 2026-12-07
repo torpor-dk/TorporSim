@@ -1,5 +1,11 @@
 # TorporSim changelog
 
+## 4.16.0 (2026-12-07)
+- Ask John in the game: `/john <question>` (for example `/john where do Bloodscalp Ears drop?`). The answer comes back in the John window a few seconds later. Needs the free TorporSync program running and the Ask John page open on aggro.torpor.dk; see the guide on the site.
+- Answers with places are marked for you: world map and minimap pins, the game's waypoint and an arrow with the distance. Click a coordinate in an answer to mark it (shift-click adds), or use Mark all / Clear marks.
+- Guides from John (Start guide): next hour, dungeon pre-quests, attunements, with travel steps (boats, tram, flight masters) when the place is on another continent.
+- New John window: bigger, resizable and movable, scrolls to each new answer, remembers your last questions (up arrow), text size option (`/john font small|normal|large`, `/john reset`).
+
 ## 4.15.0 (2026-12-07)
 - One TorporSim window (`/tsim guild open`) with tabs: Dungeons & raids (bosses, loot, drop rates, quest-chain starts), Talents (our sims' best build first, then popular builds with point order), Levelling (next route steps for your level), Challenges (this week and month, with progress), Achievements (what's next for you) and Calendar (EU raid reset and guild events).
 - Zone lore when you enter a new zone, quest-chain lines on quest tooltips, drop-rate lines on item tooltips (each can be turned off).

@@ -224,6 +224,7 @@ function ns.UnpackString(s, prefixes, max)
     if not json then return nil, L["Not a TorporSim string"] end
     local want = tonumber(crc, 16)
     if want ~= crc32(body) and want ~= crc32(json) then return nil, L["Checksum mismatch: the string is damaged, copy it again"] end
+    if ns.Relay and ns.Relay.PickupJson then pcall(ns.Relay.PickupJson, json) end -- the site's optional "rk" relay key
     return json, prefix
 end
 ns.JsonDecode = function(json) return jdecode(json) end -- raises on bad JSON
@@ -266,6 +267,12 @@ end
 
 function ns.ImportPlan(s)
     if type(s) == "string" and s:find("^%s*TSIM%-QUEUE1:") and ns.Queue then return ns.Queue.Import(s) end -- craft queue (Queue.lua)
+    if type(s) == "string" and s:find("^%s*TSIM%-GUIDE1:") then -- a John guide (Guide.lua)
+        if not ns.Guide then return false, L["Not loaded"] end
+        local ok, done, msg = pcall(ns.Guide.Import, s)
+        if not ok then return false, L["Invalid guide string: copy the whole guide string (TSIM-GUIDE1) again"] end
+        return done, msg
+    end
     local ok, p, msg = pcall(ns.DecodePlan, s)
     if not ok then return false, BAD end
     if not p then return false, msg end

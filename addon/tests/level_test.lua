@@ -55,7 +55,7 @@ end
 function T.test_rows_show_upgrade_source_and_gain()
     local ns = setup({ level = 20, gear = { [10] = 100 }, data = {
         "100;hands;10;leather;;agi=5;Quest: Old Gloves",
-        "101;hands;18;leather;;agi=9,sta=3;Shadowfang Keep – Rethilgore (12.0%)",
+        "101;hands;18;leather;;agi=9,sta=3;Shadowfang Keep - Rethilgore (12.0%)",
         "102;hands;23;leather;;agi=20;Vendor: Someone (Darnassus)",
         "103;hands;40;mail;;agi=50;Quest: Mail",
         "104;hands;30;leather;;agi=60;Quest: Too high" } })
@@ -69,7 +69,7 @@ function T.test_rows_show_upgrade_source_and_gain()
     -- tooltip lines: now, soon, too high, wrong armor
     local l1, l2 = ns.Level.TooltipLines(101)
     assert(l1 == "TorporSim: Upgrade +4.0 (+80%) for Hands", l1)
-    assert(l2 == "— Shadowfang Keep – Rethilgore (12.0%)", l2)
+    assert(l2 == "- Shadowfang Keep - Rethilgore (12.0%)", l2)
     assert(ns.Level.TooltipLines(102):find("Upgrade at level 23: +15.0", 1, true))
     assert(ns.Level.TooltipLines(104) == nil and ns.Level.TooltipLines(103) == nil and ns.Level.TooltipLines(100) == nil)
 end
@@ -201,7 +201,7 @@ function T.test_tooltip_hook_shows_leveling_upgrade()
     local ns = setup({ level = 20, gear = { [10] = 100 }, globals = { GameTooltip = tip },
         data = { "100;hands;10;leather;;agi=5;Quest: Old", "101;hands;18;leather;;agi=9;Quest: New Gloves" } })
     hooks.OnTooltipSetItem(tip)
-    assert(added[1] == "TorporSim: Upgrade +4.0 (+80%) for Hands" and added[2] == "— Quest: New Gloves", tostring(added[1]))
+    assert(added[1] == "TorporSim: Upgrade +4.0 (+80%) for Hands" and added[2] == "- Quest: New Gloves", tostring(added[1]))
     hooks.OnTooltipCleared(tip); added = {}
     _G.TorporSimDB = { ui = { tip = "off" } }
     hooks.OnTooltipSetItem(tip)

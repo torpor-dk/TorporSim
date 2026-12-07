@@ -34,7 +34,7 @@ local function setup(o)
     _G.UnitLevel = function() return level end
     if o.gear then _G.GetInventoryItemLink = function(_, s) local id = o.gear[s]; return id and ("|Hitem:" .. id .. ":0:0:0:0:0:0:0:60|h[x]|h") end end
     local ns = {}
-    for _, f in ipairs({ "Json", "Export", "Track", "Import", "Wanted", "UI", "Panels", "Data" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
+    for _, f in ipairs({ "Json", "Theme", "Export", "Track", "Import", "Wanted", "UI", "Panels", "Data" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
     if o.data then ns.ItemData = o.data end
     if o.sets then ns.ItemSets = o.sets end
     if o.instances then ns.Instances = o.instances end
@@ -121,9 +121,9 @@ end
 
 ---------------------------------------------------------------- 2. tracker
 local INST = { [1581] = { "The Deadmines", { { 644, "Rhahk'Zor", { 501, 502 } }, { 639, "Edwin VanCleef", { 503, 504 } } } } }
-local DATA = { "500;hands;10;leather;;agi=5;Quest: Old", "501;hands;15;leather;;agi=9;The Deadmines – Rhahk'Zor",
-    "502;head;15;cloth;;int=9;The Deadmines – Rhahk'Zor", "503;chest;15;leather;;agi=20;The Deadmines – Edwin VanCleef",
-    "504;feet;15;leather;;sta=1;The Deadmines – Edwin VanCleef" }
+local DATA = { "500;hands;10;leather;;agi=5;Quest: Old", "501;hands;15;leather;;agi=9;The Deadmines - Rhahk'Zor",
+    "502;head;15;cloth;;int=9;The Deadmines - Rhahk'Zor", "503;chest;15;leather;;agi=20;The Deadmines - Edwin VanCleef",
+    "504;feet;15;leather;;sta=1;The Deadmines - Edwin VanCleef" }
 
 function T.test_tracker_lists_bosses_with_upgrades_and_checks_kills()
     local ns = setup({ level = 20, gear = { [10] = 500 }, data = DATA, instances = INST })
@@ -327,7 +327,7 @@ function T.test_characters_overview_and_export_time()
     _G.time = function() return 100000 end
     _G.GetAverageItemLevel = function() return 57.25, 55.04 end
     TorporSimDB = { chars = { ["Alt-Realm"] = { name = "Alt", level = 70, class = "mage", export = 100000 - 3 * 86400 } } }
-    ns.UI.Slash("") -- export marks the time
+    ns.UI.Slash("export") -- export marks the time
     local me = TorporSimDB.chars["Torpor-Realm"]
     assert(me.level == 60 and me.class == "shaman" and me.ilvl == 55 and me.export == 100000 and me.spec == "Enhancement", tostring(me.ilvl))
     local rows = ns.Chars.Rows()

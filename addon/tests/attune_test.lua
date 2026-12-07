@@ -36,17 +36,41 @@ function T.test_key_item_in_bank_or_last_quest_means_done()
     assert(all.strat.nextText:find("Barthilas", 1, true))
 end
 
-function T.test_horde_chain_single_quests_and_naxx_any_of()
-    local all = setup({ side = "Horde", quests = { 7848, 9123, 4903, 4941 } }).Attune.All()
+function T.test_horde_chains()
+    local all = setup({ side = "Horde", quests = { 4903, 4941, 544 } }).Attune.All()
     eq(all.onyxia.of, 14, "Horde chain"); eq(all.onyxia.step, 2); eq(all.onyxia.next, 4974)
-    eq(all.mc.done, true, "MC"); eq(all.bwl.done, false); eq(all.bwl.next, 7761); eq(all.bwl.of, 1)
-    eq(all.naxx.done, true, "Naxx: exalted version counts")
     eq(all.scholo.next, 5093, "Horde scholo")
+    eq(all.dalaran.of, 6, "Horde Dalaran"); eq(all.dalaran.step, 1); eq(all.dalaran.next, 93680)
+    eq(all.kroldok.of, 2); eq(all.kroldok.next, 94973)
+end
+
+-- WoW: Forever has no Molten Core, Blackwing Lair or Naxxramas: their data stays, nothing shows, exports or probes them
+function T.test_forever_only()
+    local ns = setup({ side = "Alliance", quests = { 7848, 7761, 9121 } })
+    local A = ns.Attune
+    local all = A.All()
+    for _, id in ipairs({ "mc", "bwl", "naxx" }) do
+        eq(all[id], nil, id); eq(A.FOREVER[id], nil, id)
+        local kept = false
+        for _, c in ipairs(A.CHAINS) do if c.id == id then kept = true end end
+        assert(kept, id .. " data kept")
+    end
+    for _, id in ipairs({ "onyxia", "ubrs", "scholo", "strat", "dm", "dalaran", "kroldok" }) do assert(all[id], id) end
+    assert(not ns.BuildExport({}):find('"mc"', 1, true))
+    _G.C_QuestLog.GetTitleForQuestID = function() end
+    for _, q in ipairs(A.Untitled()) do assert(q ~= 7848 and q ~= 7761 and q ~= 9121, "probe skips " .. q) end
+end
+
+function T.test_kroldok_key_and_dalaran_alliance()
+    local all = setup({ side = "Alliance", items = { [267089] = 1 }, quests = { 92432 } }).Attune.All()
+    eq(all.kroldok.done, true, "Krol'dok Compound Key carried"); eq(all.kroldok.of, 2)
+    eq(all.dalaran.of, 3, "Alliance Dalaran"); eq(all.dalaran.step, 1); eq(all.dalaran.next, 92458)
+    eq(all.dalaran.nextText, "Heart of Disruption")
 end
 
 function T.test_unknown_side_skips_side_chains()
-    local all = setup({ quests = { 7848 } }).Attune.All()
-    eq(all.onyxia, nil, "onyxia"); eq(all.scholo, nil, "scholo"); eq(all.mc.done, true)
+    local all = setup({ items = { [12382] = 1 } }).Attune.All()
+    eq(all.onyxia, nil, "onyxia"); eq(all.scholo, nil, "scholo"); eq(all.dalaran, nil, "dalaran"); eq(all.strat.done, true)
 end
 
 function T.test_export_field_and_missing_apis()
@@ -72,9 +96,9 @@ end
 
 function T.test_untitled_lists_quest_ids_without_a_client_title()
     local ns = setup({ side = "Alliance" })
-    _G.C_QuestLog.GetTitleForQuestID = function(q) if q ~= 7761 then return "x" end end
+    _G.C_QuestLog.GetTitleForQuestID = function(q) if q ~= 92459 then return "x" end end
     local u = ns.Attune.Untitled()
-    eq(#u, 1); eq(u[1], 7761)
+    eq(#u, 1); eq(u[1], 92459)
     _G.C_QuestLog.GetTitleForQuestID = nil
     eq(ns.Attune.Untitled(), nil, "no title API")
 end
@@ -101,7 +125,11 @@ function T.test_attunements_tab_lists_chains_with_next_step()
     _G.CreateFrame, _G.UIParent = nil, nil
     assert(TorporSimDB.ui.tab == "attune", "tab opened")
     assert(s:find("Onyxia's Lair", 1, true) and s:find("1/16", 1, true) and s:find("The True Masters", 1, true) and s:find("(4183)", 1, true), s)
-    assert(s:find("Molten Core", 1, true) and s:find("Dire Maul", 1, true), s)
+    -- the list shows as many rows as fit (one in this mock); every WoW: Forever chain is in the tab's rows, MC/BWL/Naxx are not
+    local names = {}
+    for _, r in ipairs(ns.Attune.Tab.rows) do if r.c then names[#names + 1] = r.c.name end end
+    names = table.concat(names, ",")
+    eq(names, "Onyxia's Lair,Upper Blackrock Spire,Scholomance,Stratholme,Dire Maul,City of Dalaran,Krol'dok Stronghold")
 end
 
 return T

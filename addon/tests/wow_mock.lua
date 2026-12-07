@@ -111,7 +111,9 @@ end
 
 function M.load(...)
     local ns = {}
-    for _, f in ipairs({ ... }) do
+    local files = { ... }
+    if files[1] ~= "Theme" then table.insert(files, 1, "Theme") end -- every UI file uses ns.Theme (TOC: loaded right after Json)
+    for _, f in ipairs(files) do
         local chunk = assert(loadfile(M.addon_dir .. "/" .. f .. ".lua"))
         chunk("TorporSim", ns)
     end

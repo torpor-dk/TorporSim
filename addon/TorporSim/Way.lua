@@ -140,6 +140,37 @@ function W.MapID(g)
     return found[name]
 end
 
+-- uiMapID for a zone name (the table above, else the first map of that name the client knows; cached, nil when unknown). Guide.lua.
+local byName = {}
+function W.MapByName(name)
+    if type(name) ~= "string" or name == "" then return nil end
+    if W.MAPS[name] then return W.MapID({ map = W.MAPS[name] }) end
+    if byName[name] ~= nil then return byName[name] or nil end
+    local C = _G.C_Map
+    byName[name] = false
+    if C and type(C.GetMapInfo) == "function" then
+        for id = 1, 3000 do
+            local ok, i = pcall(C.GetMapInfo, id)
+            if ok and type(i) == "table" and i.name == name and (i.mapType == nil or i.mapType == 3) then byName[name] = id; break end
+        end
+    end
+    return byName[name] or nil
+end
+
+-- the player's map and position (percent of the map) -> map, x, y | nil
+function W.PlayerPos()
+    local C = _G.C_Map
+    if not (C and type(C.GetBestMapForUnit) == "function" and type(C.GetPlayerMapPosition) == "function") then return nil end
+    local ok, map = pcall(C.GetBestMapForUnit, "player")
+    if not ok or not map then return nil end
+    local ok2, pos = pcall(C.GetPlayerMapPosition, map, "player")
+    if not ok2 or type(pos) ~= "table" or type(pos.GetXY) ~= "function" then return nil end
+    local ok3, x, y = pcall(pos.GetXY, pos)
+    x, y = ns.Safe and ns.Safe(x) or tonumber(x), ns.Safe and ns.Safe(y) or tonumber(y)
+    if not ok3 or not x or not y then return nil end
+    return map, x * 100, y * 100
+end
+
 -- native: one map pin, super-tracked; false when the client has no API, cannot place it there, or in combat
 local function native(g)
     local C, P = _G.C_Map, _G.UiMapPoint
@@ -157,6 +188,7 @@ local function native(g)
     return true
 end
 
+W.Native = native -- Guide.lua pins its steps the same way
 local function tomtom(g)
     local T = _G.TomTom
     if type(T) ~= "table" or type(T.AddWaypoint) ~= "function" then return false end

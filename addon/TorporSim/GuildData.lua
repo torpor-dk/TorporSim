@@ -259,9 +259,19 @@ local function lo(range) return tonumber(tostring(range or ""):match("^(%d+)")) 
 local function hi(range) return tonumber(tostring(range or ""):match("(%d+)%s*$")) or 0 end
 local function playerLevel() return tonumber(call("UnitLevel", "player")) or 1 end
 
-function GD.DungeonModel(d, level, exp)
+-- instances only the Horde can enter (inside Orgrimmar; Ruins of Lordaeron is open to the Alliance): never listed for an Alliance player (the builder drops them from the data too)
+GD.HORDE_ONLY = { ["Ragefire Chasm"] = true }
+function GD.Instances(d, faction)
     local list = {}
-    for _, i in ipairs(d.inst or {}) do list[#list + 1] = i end
+    for _, i in ipairs(d.inst or {}) do
+        if not (faction == "Alliance" and GD.HORDE_ONLY[i.n]) then list[#list + 1] = i end
+    end
+    return list
+end
+local function faction() local f = call("UnitFactionGroup", "player"); return f == "Horde" and "Horde" or "Alliance" end
+GD.Faction = faction
+function GD.DungeonModel(d, level, exp, fac)
+    local list = GD.Instances(d, fac or faction())
     local function mine(i) return level >= lo(i.lv) - 2 and level <= max(hi(i.lv), lo(i.lv)) + 2 end
     table.sort(list, function(a, b)
         local ma, mb = mine(a), mine(b)
@@ -293,29 +303,58 @@ local function myTree(d, class)
     local best = d.talents and d.talents.best and d.talents.best[class]
     return best and best[1] and best[1].n
 end
+-- the player's own spec: the imported plan's ("shaman-enhancement" -> "Enhancement"), else the tree with most points, else nil
+local function mySpec(class)
+    local p = type(_G.TorporSimDB) == "table" and _G.TorporSimDB.plan
+    local sp = p and type(p.meta) == "table" and type(p.meta.spec) == "string" and p.meta.spec
+    if sp and sp ~= "" and sp ~= "?" then
+        local c, rest = sp:match("^(%a+)%-(.+)$")
+        if not c or c:upper() == class then return lc(rest or sp) end
+    end
+    local LV = ns.Level
+    if LV and LV.SpecName then local ok, n = pcall(LV.SpecName); if ok and type(n) == "string" and n ~= "?" then return lc(n) end end
+end
+local function popRow(b) -- the build summary repeats the points and the tree names the row already shows: keep the counts
+    local sub = tostring(b.sum or ""):gsub("^[%d/]+%s*%b()[,%s]*", ""):gsub(",?%s*as of .*$", "")
+    return { k = "talent", name = b.n, sub = sub, val = table.concat(b.pts or {}, "/"), tip = { b.n, b.sum, "Code: " .. tostring(b.code) } }
+end
 function GD.TalentModel(d, class)
     local T = d.talents or {}
     local best, pop = T.best and T.best[class], T.pop and T.pop[class]
     if not best then return { head = "No talent data for your class", rows = {} } end
+    local mine = mySpec(class)
     local rows = { { k = "sec", name = "Sim best (wowsim)" } }
-    for _, e in ipairs(best) do
+    local order = {}
+    for _, e in ipairs(best) do if mine and lc(e.n) == mine then table.insert(order, 1, e) else order[#order + 1] = e end end
+    for _, e in ipairs(order) do
         rows[#rows + 1] = { k = "talent", name = e.n, sub = e.str, val = table.concat(e.pts or {}, "/"), tip = { e.n .. " " .. table.concat(e.pts or {}, "/"), "Talent string: " .. tostring(e.str), "Best simmed build for this tree" } }
     end
     local specs = {}
     for name in pairs(pop or {}) do specs[#specs + 1] = name end
     table.sort(specs)
     local sel = GD.state.talentSpec
-    if not (sel and pop and pop[sel]) then sel = myTree(d, class); if not (sel and pop and pop[sel]) then sel = specs[1] end end
+    if not (sel and pop and pop[sel]) then
+        sel = nil
+        for _, n in ipairs(specs) do if mine and lc(n) == mine then sel = n end end -- your own spec first
+        if not sel then sel = myTree(d, class); if not (sel and pop and pop[sel]) then sel = specs[1] end end
+    end
     GD.state.talentSpec = sel
-    rows[#rows + 1] = { k = "sec", name = "Popular build (Talents Forever): " .. tostring(sel) }
+    rows[#rows + 1] = { k = "sec", name = "Popular build (Talents Forever): " .. tostring(sel), tip = { "Popular builds from Talents Forever", "Your own spec is shown first" } }
     for _, b in ipairs(sel and pop[sel] or {}) do
-        rows[#rows + 1] = { k = "talent", name = b.n, sub = b.sum, val = table.concat(b.pts or {}, "/"), tip = { b.n, b.sum, "Code: " .. tostring(b.code) } }
+        rows[#rows + 1] = popRow(b)
         local lvl = tonumber(b.f) or 10
         for i = 1, #(b.o or {}), 2 do
             local n = b.o[i + 1]
             rows[#rows + 1] = { k = "step", ind = 1, name = b.o[i] .. (n > 1 and (" x" .. n) or ""), val = n > 1 and string.format("lvl %d-%d", lvl, lvl + n - 1) or ("lvl " .. lvl) }
             lvl = lvl + n
         end
+    end
+    local others = {}
+    for _, n in ipairs(specs) do if n ~= sel then others[#others + 1] = n end end
+    if #others > 0 then rows[#rows + 1] = { k = "sec", name = "Other specs" } end
+    for _, n in ipairs(others) do
+        rows[#rows + 1] = { k = "sec", ind = 1, name = n }
+        for _, b in ipairs(pop[n]) do local r = popRow(b); r.ind = 1; rows[#rows + 1] = r end
     end
     local function cycle() local ix = 1; for i, s in ipairs(specs) do if s == sel then ix = i end end; GD.state.talentSpec = specs[ix % #specs + 1] end
     return { head = "Your class: " .. class:sub(1, 1) .. class:sub(2):lower(), rows = rows, btns = #specs > 1 and { { "Next spec", cycle } } or nil }
@@ -335,6 +374,40 @@ local function sectionFits(id, race, class)
 end
 GD.SectionFits = sectionFits
 local PAGE = 10
+local MAX_QUESTS = 10
+-- above the levels our route covers: the Where-next questing zones for the level and up to 10 quests you can take there now (d.zq = per zone
+-- { {level, min level, name, giver, objective}, ... } from the builder's quest pack)
+function GD.BeyondRoute(d, level)
+    local lo_, hi_
+    for _, s in ipairs(d.route or {}) do lo_ = min(lo_ or s.lo, s.lo); hi_ = max(hi_ or s.hi, s.hi) end
+    local head = lo_ and string.format("Our route covers %d-%d; for your level:", lo_, hi_) or "No levelling route in the data; for your level:"
+    local W = ns.Where
+    local q = W and W.WhereToQuest and ns.Zones and W.WhereToQuest(ns.Zones, level, { faction = faction() }) or { zones = {} }
+    local rows = {}
+    if q.endgame then return { head = head, rows = { { k = "sec", name = "Level 60: dungeons, raids and reputation from here" } } } end
+    if #q.zones == 0 then return { head = head, rows = { { k = "sec", name = "No zone data for your level" } } } end
+    local pool = {}
+    for zi, z in ipairs(q.zones) do
+        for _, e in ipairs(type(d.zq) == "table" and d.zq[z.name] or {}) do
+            if (tonumber(e[2]) or 0) <= level and (tonumber(e[1]) or 0) >= level - 4 and (tonumber(e[1]) or 0) <= level + 2 then
+                pool[#pool + 1] = { zi = zi, e = e, gap = math.abs(e[1] - level) }
+            end
+        end
+    end
+    table.sort(pool, function(a, b) if a.gap ~= b.gap then return a.gap < b.gap end; if a.zi ~= b.zi then return a.zi < b.zi end; return a.e[3] < b.e[3] end)
+    local byZone = {}
+    for i = 1, min(#pool, MAX_QUESTS) do local p = pool[i]; byZone[p.zi] = byZone[p.zi] or {}; table.insert(byZone[p.zi], p.e) end
+    rows[#rows + 1] = { k = "sec", name = "Where to quest at level " .. level }
+    for zi, z in ipairs(q.zones) do
+        rows[#rows + 1] = { k = "zone", name = z.name, sub = z.hub and ("Hub: " .. z.hub) or "", val = string.format("lvl %d-%d", z.levels[1], z.levels[2]), tip = { z.name, z.why } }
+        table.sort(byZone[zi] or {}, function(a, b) if a[1] ~= b[1] then return a[1] < b[1] end; return a[3] < b[3] end)
+        for _, e in ipairs(byZone[zi] or {}) do
+            rows[#rows + 1] = { k = "quest", ind = 1, name = e[3], sub = e[4] and ("From " .. e[4]) or "", val = "lvl " .. e[1], tip = { e[3], e[5], e[4] and ("Start: " .. e[4] .. ", " .. z.name) or nil } }
+        end
+    end
+    if #pool == 0 then rows[#rows + 1] = { k = "sec", name = type(d.zq) == "table" and "No quests listed for these zones" or "Update TorporSim_Guild from aggro.torpor.dk for quests" } end
+    return { head = head, rows = rows }
+end
 function GD.LevelModel(d, level, race, class, cursor)
     local pick
     for _, s in ipairs(d.route or {}) do
@@ -343,7 +416,7 @@ function GD.LevelModel(d, level, race, class, cursor)
     if not pick then
         for _, s in ipairs(d.route or {}) do if s.lo > level and sectionFits(s.id, race, class) and (not pick or s.lo < pick.lo) then pick = s end end
     end
-    if not pick then return { head = "No levelling route for your level", rows = {} } end
+    if not pick then return GD.BeyondRoute(d, level) end
     local g = chardb()
     g.cur = type(g.cur) == "table" and g.cur or {}
     local at = max(1, min(cursor or g.cur[pick.id] or 1, #pick.s))
@@ -358,7 +431,7 @@ function GD.LevelModel(d, level, race, class, cursor)
 end
 
 function GD.ChallengeModel(d, kind, t, cur, base)
-    local C = d.chal or {}
+    local C = ns.Updates and ns.Updates.Challenges and ns.Updates.Challenges(d.chal) or d.chal or {}
     local no = kind == "month" and GD.MonthNo(t) or GD.WeekNo(t)
     local ids = C[kind] and C[kind][no]
     local reset = kind == "month" and GD.MonthEnd(t) or GD.NextReset(t)
@@ -404,7 +477,8 @@ end
 
 function GD.CalendarModel(d, t, cal)
     local reset = GD.NextReset(t)
-    local rows = { { k = "cal", name = "EU raid reset", sub = "Wednesday 07:00 UTC = " .. (_G.date or os.date)("%a %H:%M", reset) .. " your time", val = "in " .. GD.Dur(reset - t) } }
+    local rows = { { k = "cal", name = "EU raid reset", sub = (_G.date or os.date)("%a %H:%M", reset) .. " local (07:00 UTC)", val = "in " .. GD.Dur(reset - t),
+        tip = { "EU raid reset", "Wednesday 07:00 UTC = " .. (_G.date or os.date)("%a %H:%M", reset) .. " your time" } } }
     rows[#rows + 1] = { k = "cal", name = "Monthly challenges renew", sub = "the 1st, Danish time", val = "in " .. GD.Dur(GD.MonthEnd(t) - t) }
     local nights = GD.NextNights(d.meta and d.meta.nights, t, 4)
     if #nights > 0 then rows[#rows + 1] = { k = "sec", name = "Raid nights (time by poll on the site)" } end
@@ -417,6 +491,16 @@ function GD.CalendarModel(d, t, cal)
             rows[#rows + 1] = { k = "cal", name = tostring(e.title), sub = e.kind, val = (_G.date or os.date)("%d %b", e.start) }
         end
     end
+    local U = ns.Updates
+    local site
+    if U and U.CalendarRows then
+        for _, r in ipairs(U.CalendarRows(t)) do
+            rows[#rows + 1] = r
+            if r.k == "sec" and tostring(r.name):find("Guild events", 1, true) then site = true end
+        end
+    end
+    -- the builder cannot read the site's events (they live in its database): they come with TorporSync or the signed site updates
+    if not site then rows[#rows + 1] = { k = "sec", name = "Guild events arrive with TorporSync or the next TorporSim_Guild download" } end
     return { head = "Guild calendar", rows = rows }
 end
 

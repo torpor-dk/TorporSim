@@ -9,8 +9,9 @@ ns.Settings = S
 
 local DEFAULTS = { sessionPanel = false, tips = true, tipsBeyond20 = false, queueAutoShow = true, calendarExport = true,
     exportReminder = true, timerDefault = 30,
-    guildLore = true, guildDrops = true, guildQuests = true, reduceMotion = false, fontScale = 100 }
+    guildLore = true, guildDrops = true, guildQuests = true, reduceMotion = false, fontScale = 100, johnVoice = false, johnSpeaks = true, johnFont = "normal" }
 local TIMER_MIN, TIMER_MAX = 15, 120
+local JOHN_FONTS = { small = true, normal = true, large = true } -- text size of the John window
 -- label, key for the options panel checkboxes
 local CHECKS = {
     { "sessionPanel", "Show the session panel at login" }, { "tips", "Tips for new players" },
@@ -18,6 +19,8 @@ local CHECKS = {
     { "calendarExport", "Send the game calendar with the export" }, { "exportReminder", "Remind me when my export is old" },
     { "guildLore", "Guild data: zone lore toast on entering a new zone" }, { "guildDrops", "Guild data: drop rate line on item tooltips" },
     { "guildQuests", "Guild data: quest chain lines on quest tooltips" }, { "reduceMotion", "Reduce motion (no fading toasts)" },
+    { "johnVoice", "Read John's answers aloud (text to speech)" },
+    { "johnSpeaks", "John speaks his answers (needs TorporSync voice)" },
 }
 local NEWS = { -- ascending: { major*1000+minor, line }
     { 4011, "4.11: craft queue - queue recipes on aggro.torpor.dk and craft them from a panel beside the trade skill window." },
@@ -55,6 +58,7 @@ function S.Set(key, v)
         local best = 100
         for _, p in ipairs({ 90, 100, 115, 130 }) do if math.abs(p - (tonumber(v) or 100)) < math.abs(best - (tonumber(v) or 100)) then best = p end end
         v = best
+    elseif key == "johnFont" then v = JOHN_FONTS[v] and v or DEFAULTS.johnFont
     else v = v and true or false end
     db()[key] = v
     return v
@@ -134,7 +138,7 @@ function build()
     S.panel, S.boxes = f, {}
     pcall(function()
         f.name = "TorporSim"
-        f:SetSize(380, 40 + #CHECKS * 26 + 70)
+        f:SetSize(380, 40 + #CHECKS * 26 + 110)
         local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
         title:SetPoint("TOPLEFT", 16, -16); title:SetText("TorporSim")
         for i, c in ipairs(CHECKS) do
@@ -153,6 +157,15 @@ function build()
         local function paint(v) if lbl then lbl:SetText("Parent timer default: " .. math.floor(v) .. " min") end end
         sl:SetScript("OnValueChanged", function(_, v) paint(v); S.Set("timerDefault", v) end)
         S.slider, S.paint = sl, paint
+        local fb = CF("Button", "TorporSimOptJohnFont", f, "UIPanelButtonTemplate") -- John window text size: small > normal > large
+        fb:SetSize(220, 22); fb:SetPoint("TOPLEFT", 20, -50 - #CHECKS * 26 - 50)
+        fb:SetScript("OnClick", function()
+            local nx = { small = "normal", normal = "large", large = "small" }
+            S.Set("johnFont", nx[S.Get("johnFont")])
+            S.Refresh()
+            if ns.John and ns.John.ApplyFont then pcall(ns.John.ApplyFont) end
+        end)
+        S.fontBtn = fb
         f.refresh = S.Refresh
         f:SetScript("OnShow", S.Refresh)
     end)
@@ -160,6 +173,7 @@ function build()
 end
 
 function S.Refresh()
+    if S.fontBtn then pcall(S.fontBtn.SetText, S.fontBtn, "John window text size: " .. S.Get("johnFont")) end
     for k, cb in pairs(S.boxes or {}) do pcall(cb.SetChecked, cb, S.Get(k)) end
     if S.slider then pcall(S.slider.SetValue, S.slider, S.Get("timerDefault")); if S.paint then pcall(S.paint, S.Get("timerDefault")) end end
 end

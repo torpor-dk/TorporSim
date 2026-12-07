@@ -38,7 +38,7 @@ function T.test_tooltip_line_for_wanted_item()
     assert(ns.ImportPlan(fixture()))
     local line = ns.TooltipLine(12142)
     assert(line:find("TorporSim: #2 for Main Hand, +", 1, true), line)
-    assert(line:find(" EP — drops from ", 1, true), line)
+    assert(line:find(" EP - drops from ", 1, true), line)
     assert(ns.TooltipLine(1) == nil)
 end
 

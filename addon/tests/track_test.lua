@@ -24,6 +24,7 @@ SlashCmdList = {}
 -- fake T11 producer; real one when SUPERLITE_REAL=1 (loaded from addon/TorporSim)
 TorporSim = {}
 loadfile(here .. "/TorporSim/Json.lua")("TorporSim", TorporSim) -- Safe/Guard live here
+loadfile(here .. "/TorporSim/Theme.lua")("TorporSim", TorporSim)
 if os.getenv("SUPERLITE_REAL") == "1" then
   loadfile(here .. "/TorporSim/Export.lua")("TorporSim", TorporSim)
 else
@@ -63,7 +64,7 @@ assert(S, "slash registered"); eq(SLASH_TORPORSIM1, "/tsim")
 S("probe"); assert(TorporSim.UI.edit.text:find("FuryveinJackpotDB"), "probe lists furyvein")
 
 if not os.getenv("SUPERLITE_REAL") then
-  S(""); eq(last.bags, nil); eq(TorporSim.UI.edit.text, "EXPORT")
+  S("export"); eq(last.bags, nil); eq(TorporSim.UI.edit.text, "EXPORT")
   S("bags"); eq(last.bags, true)
   S("|cff0070dd|Hitem:19019::::::::60|h[Thunderfury]|h|r"); assert(last.items[1]:find("Hitem:19019"))
 end

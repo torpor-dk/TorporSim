@@ -79,7 +79,7 @@ function T.test_full_stack_migrate_login_slash()
 
     local realPrint, printed = print, {}
     _G.print = function(...) printed[#printed + 1] = table.concat({ ... }, " ") end
-    for _, m in ipairs({ "", "bags", link(12345), "probe", "liste", "gear", "vis", "vis", "import", "hjælp", "help", "xyz" }) do
+    for _, m in ipairs({ "export", "bags", link(12345), "probe", "liste", "gear", "vis", "vis", "import", "hjælp", "help", "xyz" }) do
         SlashCmdList.TORPORSIM(m)
     end
     SlashCmdList.TORPORSIM("minimap"); assert(TorporSimDB.ui.minimap == false and not named.TorporSimMinimapButton.shown)
@@ -89,7 +89,7 @@ function T.test_full_stack_migrate_login_slash()
     assert(ns.UI.status.text:find("^Plan for .* imported"), ns.UI.status.text)
 
     fire("PLAYER_EQUIPMENT_CHANGED"); assert(TorporSimDB.ui.dirty == true, "dirty")
-    SlashCmdList.TORPORSIM(""); assert(TorporSimDB.ui.dirty == false, "export clears dirty")
+    SlashCmdList.TORPORSIM("export"); assert(TorporSimDB.ui.dirty == false, "export clears dirty")
 
     -- a wanted item lands in the bags; slot 16 holds an unlisted item, so the gain is unknown but the notice must fire
     printed = {}
