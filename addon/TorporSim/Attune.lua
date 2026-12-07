@@ -45,7 +45,22 @@ A.CHAINS = {
     { id = "strat", name = "Stratholme", item = 12382, steps = {}, how = "Key to the City: Magistrate Barthilas drops it" },
     { id = "dm", name = "Dire Maul", item = 18249, steps = {}, how = "Crescent Key: Pusillin drops it in Dire Maul East" },
     { id = "naxx", name = "Naxxramas", steps = { { { 9121, 9122, 9123 }, "The Dread Citadel - Naxxramas" } } },
+    -- WoW: Forever's new dungeons. Blizzard ("Explore the New Dungeons of World of Warcraft: Forever") names the City of Dalaran
+    -- attunement's first quests; the rest of both chains, the ids and the Krol'dok Compound Key chain are from QuestieDB Forever.
+    -- No item for Dalaran: the Dalaran Sewer Key is handed out mid-chain, so only the last quest counts.
+    { id = "dalaran", name = "City of Dalaran", steps = {
+        { 92432, "An Alarming Request", "A" }, { 92458, "Heart of Disruption", "A" }, { 92459, "Friend of the Kirin Tor", "A" },
+        { 544, "Prison Break In", "H" }, { 93680, "Key to the City", "H" }, { 545, "Dalaran Patrols", "H" },
+        { 92434, "Blood in the Streets", "H" }, { 96984, "Heart of Disruption", "H" }, { 97287, "Shrewd Negotiations", "H" },
+    } },
+    { id = "kroldok", name = "Krol'dok Stronghold", item = 267089, steps = { -- Krol'dok Compound Key
+        { 94980, "Krol'dok Moulding", "A" }, { 94981, "Key Ingredients", "A" },
+        { 94973, "Krol'dok Moulding", "H" }, { 94974, "Key Ingredients", "H" },
+    } },
 }
+-- the chains that exist on WoW: Forever (Blizzard's raid overview, 20 Oct 2026: no Molten Core, Blackwing Lair or Naxxramas).
+-- The others keep their data but are not shown, exported or probed.
+A.FOREVER = { onyxia = true, ubrs = true, scholo = true, strat = true, dm = true, dalaran = true, kroldok = true }
 
 local function first(q) if type(q) == "table" then return q[1] end return q end
 
@@ -101,7 +116,7 @@ function A.All()
     local done = A.QuestReader()
     if not done then return nil end
     local sd, out = side(), {}
-    for _, c in ipairs(A.CHAINS) do out[c.id] = A.Progress(c, sd, done, A.HasItem) end
+    for _, c in ipairs(A.CHAINS) do if A.FOREVER[c.id] then out[c.id] = A.Progress(c, sd, done, A.HasItem) end end
     return out
 end
 
@@ -121,7 +136,7 @@ function A.Untitled()
     if type(f) ~= "function" then return nil end
     local out = {}
     for _, c in ipairs(A.CHAINS) do
-        for _, s in ipairs(c.steps) do
+        for _, s in ipairs(A.FOREVER[c.id] and c.steps or {}) do
             for _, q in ipairs(type(s[1]) == "table" and s[1] or { s[1] }) do
                 local okc, t = pcall(f, q)
                 t = okc and NS(t)

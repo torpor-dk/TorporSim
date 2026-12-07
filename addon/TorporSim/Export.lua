@@ -359,6 +359,7 @@ function ns.BuildExport(opts)
         torpor = { manaLog = safe(collect_manalog, {}), furyvein = safe(collect_furyvein, nil) },
         professions = safe(function() return ns.Professions and ns.Professions.Export() end, nil), -- Professions.lua
         attune = safe(function() return ns.Attune and ns.Attune.Export() end, nil), -- Attune.lua
+        progress = safe(function() return ns.Progress and ns.Progress.Export() end, nil), -- Progress.lua
     }
     local list = safe(collect_bags, {})
     for _, link in ipairs(opts.items or {}) do

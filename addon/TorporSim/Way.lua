@@ -1,6 +1,7 @@
 -- TorporSim: attunement step guide and waypoints (/tsim way, clicks in the Attunements tab).
 -- Step texts and coordinates are written by the TorporSim authors from game knowledge (Alliance side; no third-party data
--- copied). approx = true: the coordinate is a best guess and the UI says "(approx.)". Map ids are classic uiMapIDs; /tsim probe
+-- copied), except the points marked "Questie": NPC spawn coordinates from QuestieDB Forever (GPL-3, the owner's installed copy;
+-- credit Questie and its data authors). approx = true: the coordinate is a best guess and the UI says "(approx.)". Map ids are classic uiMapIDs; /tsim probe
 -- lists any the client does not know. Waypoints: the game's built-in map pin (C_Map.SetUserWaypoint + super-track = map pin and
 -- on-screen distance arrow; no addon needed). The client holds one pin, so several steps = the first as the pin and the rest
 -- queued: the next one is pinned when you reach the pin (checked on zone/subzone change), when its quest is turned in, or on
@@ -14,7 +15,8 @@ local L = ns.L
 local W = {}
 ns.Way = W
 
-W.ZONES = { [1422] = "Western Plaguelands", [1423] = "Eastern Plaguelands", [1428] = "Burning Steppes", [1429] = "Elwynn Forest",
+W.ZONES = { [1416] = "Alterac Mountains", [1421] = "Silverpine Forest", [1424] = "Hillsbrad Foothills", [1445] = "Dustwallow Marsh",
+    [2548] = "Riverglades", [1422] = "Western Plaguelands", [1423] = "Eastern Plaguelands", [1428] = "Burning Steppes", [1429] = "Elwynn Forest",
     [1433] = "Redridge Mountains", [1444] = "Feralas", [1446] = "Tanaris", [1449] = "Un'Goro Crater", [1452] = "Winterspring",
     [1453] = "Stormwind City" }
 -- zone name -> uiMapID (the pin needs the id; W.MapID checks it against the client and walks C_Map.GetMapInfo when it differs)
@@ -30,6 +32,12 @@ local BOLVAR = { 1453, 78.2, 18.1 }           -- Highlord Bolvar Fordragon, Stor
 local VALORFIST = { 1422, 42.7, 84.0 }        -- Commander Ashlam Valorfist, Chillwind Camp
 local ARBINGTON = { 1422, 42.7, 83.8 }        -- Alchemist Arbington, Chillwind Camp
 local ANDORHAL = { 1422, 45.0, 68.0, true }
+local JACQUES = { 1424, 48.3, 60.0 }          -- Emissary Jacques, Southshore (Questie)
+local MODERA = { 1421, 68.6, 45.1 }           -- Image of Archmage Modera, by Dalaran (Questie)
+local CELINDRA = { 1416, 14.2, 60.1 }         -- Archmage Celindra, City of Dalaran (Questie)
+local VOIDGLARE = { 1424, 61.6, 20.9 }        -- Magus Wordeen Voidglare, Tarren Mill (Questie)
+local DUMAS = { 2548, 64.5, 82.0 }            -- Alphonse Dumas, Farholde Keep, Riverglades (Questie)
+local KREZA = { 2548, 59.9, 46.0 }            -- Kreza Darkthorn, Rog'mar, Riverglades (Questie)
 
 -- [first quest id of the step, or chain id for key-only chains] = { text, point }
 W.STEPS = {
@@ -50,8 +58,8 @@ W.STEPS = {
     [6501] = { "Take the Dragon's Eye to Haleh at Mazthoril in Winterspring", { 1452, 54.8, 51.4, true } },
     [6502] = { "Kill General Drakkisath in Upper Blackrock Spire for the Blood of the Black Dragon Champion; back to Haleh", { 1452, 54.8, 51.4, true } },
     [7848] = { "Take the Core Fragment inside Blackrock Depths (by the Molten Core portal), then talk to Lothos Riftwaker in Blackrock Mountain", BRM },
-    [4742] = { "Talk to Vaelan in Lower Blackrock Spire; gemstones from War Master Voone, Highlord Omokk and Overlord Wyrmthalak", BRM },
-    [4743] = { "Bring the Unforged Seal back to Vaelan in Lower Blackrock Spire and follow his next task", BRM },
+    [4742] = { "Talk to Vaelan in Lower Blackrock Spire; bring him the gemstones of War Master Voone, Highlord Omokk and Overlord Wyrmthalak and the Unadorned Seal of Ascension", BRM },
+    [4743] = { "Wyrmbog, Dustwallow Marsh: beat Emberstrife, place the Unforged Seal, use the Orb of Draconic Energy on him to forge it; back to Vaelan in Lower Blackrock Spire", { 1445, 56.7, 87.7 } }, -- Emberstrife (Questie)
     [7761] = { "Loot Blackhand's Command from the Scarshield Quartermaster in Blackrock Mountain, then touch Drakkisath's Brand in Upper Blackrock Spire", BRM },
     [5066] = { "Report to Commander Ashlam Valorfist at Chillwind Camp, Western Plaguelands", VALORFIST },
     [5092] = { "Kill Skeletal Flayers and Slavering Ghouls in Western Plaguelands; back to Valorfist", VALORFIST },
@@ -59,10 +67,25 @@ W.STEPS = {
     [5533] = { "Talk to Alchemist Arbington at Chillwind Camp", ARBINGTON },
     [5537] = { "Collect Skeletal Fragments from skeletons in Andorhal; back to Arbington", ANDORHAL },
     [5538] = { "Bring the Imbued Skeletal Fragments and the gold to Krinkle Goodsteel in Gadgetzan for the mold", { 1446, 51.5, 28.7 } },
-    [5801] = { "Forge the key blank in the lava at Fire Plume Ridge, Un'Goro Crater", { 1449, 49.5, 46.0, true } },
+    [5801] = { "Take the Skeleton Key Mold and 2 Thorium Bars to the lava lake on top of Fire Plume Ridge, Un'Goro Crater, and forge the key", { 1449, 49.5, 46.0, true } },
     [5803] = { "Kill Araj the Summoner in Andorhal for his scarab; back to Arbington", ANDORHAL },
     [5505] = { "Hand everything to Alchemist Arbington for the Skeleton Key", ARBINGTON },
     [9121] = { "Talk to Archmage Angela Dosantos at Light's Hope Chapel (Argent Dawn Honored or better, plus gold and items)", { 1423, 81.5, 59.8, true } },
+    -- City of Dalaran (Forever)
+    [92432] = { "Get An Alarming Request from Emissary Jacques in Southshore; report to the Image of Archmage Modera by Dalaran", JACQUES },
+    [92458] = { "Modera gives you the Dalaran Sewer Key: collect the Arcane Mote (Shade of the Archmage) inside the City of Dalaran; back to her", MODERA },
+    [92459] = { "Speak to Archmage Celindra in the City of Dalaran", CELINDRA },
+    [544] = { "Find the traitors and recover their artifacts; back to Magus Wordeen Voidglare in Tarren Mill", VOIDGLARE },
+    [93680] = { "Acquire the Dalaran Sewer Key for Magus Voidglare in Tarren Mill", VOIDGLARE },
+    [545] = { "Kill 6 Dalaran Summoners and 12 Elemental Slaves; back to Magus Voidglare", VOIDGLARE },
+    [92434] = { "Find a way into Dalaran along Lordamere Lake; meet the Image of Archmage Modera", MODERA },
+    [96984] = { "Collect the Arcane Mote in the City of Dalaran; bring it to Magus Voidglare in Tarren Mill", VOIDGLARE },
+    [97287] = { "Speak with the Image of Archmage Modera near Dalaran", MODERA },
+    -- Krol'dok Stronghold (Forever): Tunk the Blacksmith inside drops the Krol'dok Moulding, which starts the chain
+    [94980] = { "Loot the Krol'dok Moulding from Tunk in Krol'dok Stronghold; take it to Alphonse Dumas at Farholde Keep", DUMAS },
+    [94981] = { "Bring 4 Thick Leather and 12 Iron Bars to Alphonse Dumas for the Krol'dok Compound Key", DUMAS },
+    [94973] = { "Loot the Krol'dok Moulding from Tunk in Krol'dok Stronghold; take it to Kreza Darkthorn in Rog'mar", KREZA },
+    [94974] = { "Bring 4 Thick Leather and 12 Iron Bars to Kreza Darkthorn for the Krol'dok Compound Key", KREZA },
     strat = { "Kill Magistrate Barthilas in Stratholme (undead side) for the Key to the City", { 1423, 27.0, 11.5, true } },
     dm = { "Kill Pusillin in Dire Maul East for the Crescent Key", { 1444, 64.8, 30.2, true } },
 }
@@ -223,8 +246,9 @@ function W.Check(turnedIn)
     return false
 end
 
-local ALIAS = { ony = "onyxia", onyxia = "onyxia", mc = "mc", core = "mc", ubrs = "ubrs", bwl = "bwl", scholo = "scholo",
-    scholomance = "scholo", strat = "strat", stratholme = "strat", dm = "dm", diremaul = "dm", naxx = "naxx", naxxramas = "naxx" }
+-- WoW: Forever chains only (Attune.FOREVER)
+local ALIAS = { ony = "onyxia", onyxia = "onyxia", ubrs = "ubrs", scholo = "scholo", scholomance = "scholo", strat = "strat",
+    stratholme = "strat", dm = "dm", diremaul = "dm", dal = "dalaran", dalaran = "dalaran", kroldok = "kroldok", krol = "kroldok" }
 
 local function sideOf() return ns.Attune and ns.Attune.Side and ns.Attune.Side() end
 
@@ -257,7 +281,7 @@ function W.Command(arg)
             return W.Set(g)
         end
     end
-    print(L["TorporSim: /tsim way ony|mc|ubrs|bwl|scholo|strat|dm|naxx"])
+    print(L["TorporSim: /tsim way ony|ubrs|scholo|strat|dm|dalaran|kroldok"])
 end
 
 -- /tsim probe line

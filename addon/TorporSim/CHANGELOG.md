@@ -1,5 +1,18 @@
 # TorporSim changelog
 
+## 4.10.0 (2026-12-07)
+- Attunements: WoW: Forever's own chains (City of Dalaran, Krol'dok Compound Key) with step guide and map pins; Molten Core, Blackwing Lair and Naxxramas are hidden (not on Forever). Better step texts for the UBRS seal and the Scholomance key.
+- The export now carries your character progress (completed quests, quest log objectives, reputations, XP, hearthstone, gold, weapon skills) for aggro.torpor.dk.
+- The export also carries the spells you know (highest rank of each).
+- The export also carries what the trainer offers, from your last trainer visit.
+- The export also carries your raid and dungeon lockouts, with the time each one resets.
+- The addon now records boss kills and exports them (last 30 days).
+- The addon now records green-or-better loot, with the boss it came from, and exports it (last 30 days).
+- The addon now records how much XP you earn and how long you play in each zone, and exports it (last 30 days).
+- The export also carries your resistances (fire, nature, frost, shadow, arcane).
+- The export also carries every item in your bags and bank, with counts. Only you can see this part on the site.
+- The recorded kills, loot and XP logs are trimmed to the last 30 days when you log in or out, so they stay small even if you never export.
+
 ## 4.9.0 (2026-12-07)
 - New "Where next" page (first in the list), like "Where should I go next?" on aggro.torpor.dk: the dungeons that bring
   your plan the most, the best questing zones for your level right now (level range, the quest hub to start from, why;
