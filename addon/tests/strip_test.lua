@@ -99,7 +99,7 @@ T.test_golden_matrix_for_the_rust_decoder = wrap(function()
     local p = assert(io.open(fixtures .. "strip_payload.txt", "rb")); eq(p:read("*a"), fixedPayload); p:close()
 end)
 
-T.test_capture_never_touches_cvars_they_are_set_at_login_and_restored_at_logout = wrap(function()
+T.test_screenshot_cvars_are_never_changed = wrap(function()
     local ns = setup()
     local S = ns.Strip
     -- a question: no CVar change anywhere near Screenshot() (that hung the GPU on D3D12)
@@ -112,13 +112,9 @@ T.test_capture_never_touches_cvars_they_are_set_at_login_and_restored_at_logout 
     S.OnEvent("SCREENSHOT_SUCCEEDED")
     assert(not S.Busy())
     eq(cvars.screenshotQuality, "3"); eq(cvars.screenshotFormat, "jpg")
-    -- login sets them once, logout puts them back
-    S.OnEvent("PLAYER_LOGIN")
-    eq(cvars.screenshotQuality, "10"); eq(cvars.screenshotFormat, "png")
-    S.Send(fixedPayload); S.OnUpdate(); S.OnUpdate(); S.OnEvent("SCREENSHOT_SUCCEEDED")
-    eq(cvars.screenshotQuality, "10", "a capture does not restore"); eq(cvars.screenshotFormat, "png")
-    S.OnEvent("PLAYER_LOGOUT")
-    eq(cvars.screenshotQuality, "3", "restored"); eq(cvars.screenshotFormat, "jpg", "restored")
+    -- not at login or logout either: the player's screenshot settings are never changed
+    S.OnEvent("PLAYER_LOGIN"); S.OnEvent("PLAYER_LOGOUT")
+    eq(cvars.screenshotQuality, "3"); eq(cvars.screenshotFormat, "jpg")
 end)
 
 T.test_capture_guard_timer_hides_and_no_format_cvar_is_left_alone = wrap(function()

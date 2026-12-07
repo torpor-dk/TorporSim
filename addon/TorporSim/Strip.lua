@@ -96,7 +96,7 @@ end
 
 ---------------------------------------------------------------- capture
 local queue, busy, token = {}, false, 0
-local cur, saved = nil, {}
+local cur = nil
 local frame, blackPool, white
 local suppressUntil = 0
 local filterInstalled
@@ -121,18 +121,6 @@ local function installFilter()
     if type(add) ~= "function" then return end
     filterInstalled = true
     pcall(add, "CHAT_MSG_SYSTEM", sysFilter)
-end
-
-local function setCVar(name, v)
-    local get, set = _G.GetCVar, _G.SetCVar
-    if type(get) ~= "function" or type(set) ~= "function" then return end
-    local ok, old = pcall(get, name)
-    if not ok or old == nil then return end
-    saved[#saved + 1] = { name, old }
-    pcall(set, name, v)
-end
-local function restoreCVars()
-    for i = #saved, 1, -1 do pcall(_G.SetCVar, saved[i][1], saved[i][2]); saved[i] = nil end
 end
 
 local function draw(m, px)
@@ -177,24 +165,15 @@ local function finish()
 end
 S.Finish = finish
 
--- screenshot CVars for the strip, set once while nothing is being captured (PLAYER_LOGIN) and restored at PLAYER_LOGOUT
-local prepared = false
-function S.Prepare()
-    if prepared then return end
-    prepared = true
-    setCVar("screenshotQuality", "10")
-    setCVar("screenshotFormat", "png") -- only when the client has this CVar (GetCVar gave a value)
-end
-function S.Restore() restoreCVars(); prepared = false end
-
 -- the capture of the first queued payload
 local function start(payload)
-    local okM, m = pcall(S.Matrix, payload) -- before any CVar is touched: an error here must leave nothing to restore
+    local okM, m = pcall(S.Matrix, payload) -- an encoding error ends the capture before anything is drawn
     if not okM then busy = false; return false end
     installFilter()
     suppressUntil = nowS() + 2
-    -- no CVar is touched here: changing screenshot CVars right around Screenshot() hung the GPU on D3D12 (vkd3d, owner's PC,
-    -- gx.log "GPU Hung" 3 s after each question). They are set once at login (S.Prepare) and put back at logout.
+    -- no CVar is ever touched: the capture is a plain Screenshot() with the player's own settings (JPG by default), exactly like
+    -- Print Screen. Switching to PNG/quality 10, even once at login, hung the GPU on D3D12 (vkd3d, owner's gx.log "GPU Hung"
+    -- 3 s after a question); the decoder reads JPG fine.
     if not draw(m, S.CellPx()) then busy = false; return false end
     S.frames, cur = 0, payload
     token = token + 1
@@ -234,16 +213,14 @@ function S.Busy() return busy end
 function S.Queued() return #queue end
 
 function S.OnEvent(e)
-    if e == "PLAYER_LOGIN" then S.Prepare()
-    elseif e == "PLAYER_LOGOUT" then S.Restore()
-    elseif e == "PLAYER_REGEN_ENABLED" then S.Pump()
+    if e == "PLAYER_REGEN_ENABLED" then S.Pump()
     elseif (e == "SCREENSHOT_SUCCEEDED" or e == "SCREENSHOT_FAILED") and busy and cur and S.frames and S.frames > S.SHOW_FRAMES then finish() end
 end
 
 if _G.CreateFrame then
     pcall(function()
         local f = _G.CreateFrame("Frame")
-        for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_REGEN_ENABLED", "SCREENSHOT_SUCCEEDED", "SCREENSHOT_FAILED" }) do pcall(f.RegisterEvent, f, e) end
+        for _, e in ipairs({ "PLAYER_REGEN_ENABLED", "SCREENSHOT_SUCCEEDED", "SCREENSHOT_FAILED" }) do pcall(f.RegisterEvent, f, e) end
         f:SetScript("OnEvent", (ns.Guard or function(_, fn) return fn end)("Strip.OnEvent", function(_, e) S.OnEvent(e) end))
         S.events = f
     end)

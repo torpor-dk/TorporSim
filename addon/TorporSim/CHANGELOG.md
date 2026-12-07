@@ -1,5 +1,8 @@
 # TorporSim changelog
 
+## 4.16.2 (2026-12-07)
+- Fixed for good: asking John could still hang the game's graphics now and then (DirectX 12). TorporSim no longer changes your screenshot settings at all; a question is sent with the same kind of screenshot as Print Screen.
+
 ## 4.16.1 (2026-12-07)
 - Fixed: asking John could make the game's graphics hang or crash right after the question was sent (seen on DirectX 12). TorporSim no longer changes screenshot settings while sending a question; it sets them once when you log in and puts them back when you log out.
 - Quest and item links work in `/john`: shift-click a quest or item into your question (for example `/john where should I go for [In Need of Relief]?`).
