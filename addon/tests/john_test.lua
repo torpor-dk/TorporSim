@@ -101,6 +101,37 @@ T.test_snapshot_trimmed_to_the_budget_keeps_the_question = wrap(function()
     eq(J.Pack("sess1234", "q0003", snap, 30), nil, "too small a budget")
 end)
 
+T.test_links_in_the_question_become_plain_text_and_snapshot_links = wrap(function()
+    local ns = setup()
+    local J = ns.John
+    local plain, links = J.Links("where should i go for |cffffff00|Hquest:96125:0|h[In Need of Relief]|h|r ?")
+    eq(plain, "where should i go for [In Need of Relief] ?"); eq(#links, 1)
+    eq(links[1].t, "quest"); eq(links[1].id, 96125); eq(links[1].n, "In Need of Relief")
+    plain, links = J.Links("|cff1eff00|Hitem:2589::::::::40:::::|h[Linen Cloth]|h|r and |cff71d5ff|Hspell:1459|h[Arcane Intellect]|h|r |TInterface\\Icons\\x:16|t ok")
+    eq(plain, "[Linen Cloth] and [Arcane Intellect] ok"); eq(links[1].id, 2589); eq(links[2].t, "spell")
+    plain, links = J.Links("a |cffaaaaaa|cffffff00|Hquest:5:1|h[Nested]|h|r|r b || c ||cff123456 d|r")
+    eq(plain, "a [Nested] b | c |cff123456 d"); eq(#links, 1); eq(links[1].id, 5)
+    local raw = {}
+    for i = 1, 6 do raw[i] = "|Hitem:" .. i .. "|h[Item " .. i .. "]|h" end
+    plain, links = J.Links(table.concat(raw, " "))
+    eq(#links, 5, "max 5 links"); eq(links[5].id, 5)
+    _, links = J.Links("|Hquest:7|h[" .. ("x"):rep(100) .. "]|h |Hquest:7|h[again]|h")
+    eq(#links, 1, "no repeats"); eq(#links[1].n, 60, "names cut to 60")
+    local snap = J.Snapshot("where is |cffffff00|Hquest:96125:0|h[In Need of Relief]|h|r ?")
+    eq(snap.q, "where is [In Need of Relief] ?"); eq(snap.links[1].id, 96125)
+    local full = J.Pack("sess1234", "q0009", snap, 2000)
+    local small = J.Pack("sess1234", "q0009", snap, #full - 1)
+    local ts = ns.JsonDecode(select(3, unpack3(small)))
+    assert(#small < #full and ts.links and ts.links[1].id == 96125 and ts.q == snap.q, "smaller fields go before the links")
+    local tiny = J.Pack("sess1234", "q0009", { q = snap.q, links = snap.links, zone = "Z" }, 120)
+    assert(tiny and #tiny <= 120 and ns.JsonDecode(select(3, unpack3(tiny))).q, "the budget holds with links")
+    local got = {}
+    ns.Strip.Send = function(p) got[#got + 1] = p end
+    assert(J.Send("what is |cffffff00|Hquest:96125:0|h[In Need of Relief]|h|r"))
+    local t = ns.JsonDecode(select(3, unpack3(got[1])))
+    eq(t.q, "what is [In Need of Relief]"); eq(t.links[1].t, "quest"); eq(t.links[1].id, 96125)
+end)
+
 T.test_send_queues_a_strip_and_remembers_pending = wrap(function()
     local ns = setup()
     local J = ns.John

@@ -126,9 +126,42 @@ end
 
 local function ago(t) local m = math.max(0, math.floor((now() - t) / 60)); return m < 1 and "now" or (m .. "m ago") end
 
+-- shift-clicked links in a question -> plain text ("[Name]") and { {t = "quest", id = 96125, n = "Name"}, ... } (max 5, no repeats); every other escape
+-- (colours |cAARRGGBB ... |r, |T textures |t, stray |H/|h) is dropped and "||" is one "|". The strip carries the ids, so John needs no guess from the name.
+function J.Links(text)
+    text = tostring(text or "")
+    local out, links, i = {}, {}, 1
+    while i <= #text do
+        local c = text:sub(i, i)
+        if c ~= "|" then
+            local j = text:find("|", i, true) or #text + 1
+            out[#out + 1] = text:sub(i, j - 1); i = j
+        else
+            local d = text:sub(i + 1, i + 1)
+            local hex = text:match("^|c%x%x%x%x%x%x%x%x", i)
+            local j, e, kind, rest, name = text:find("^|H(%a+):([^|]*)|h%[([^%]|]*)%]|h", i)
+            if d == "|" then out[#out + 1] = "|"; i = i + 2
+            elseif j then
+                out[#out + 1] = "[" .. name .. "]"
+                local id = tonumber(rest:match("^%d+"))
+                local dup = false
+                for _, l in ipairs(links) do if l.t == kind:lower() and l.id == id then dup = true end end
+                if id and not dup and #links < 5 then links[#links + 1] = { t = kind:lower(), id = id, n = cut(name, 60) } end
+                i = e + 1
+            elseif hex then i = i + 10
+            elseif d == "r" or d == "H" or d == "h" then i = i + 2
+            elseif d == "T" then local k = text:find("|t", i + 2, true); i = k and k + 2 or #text + 1
+            else out[#out + 1] = "|"; i = i + 1 end
+        end
+    end
+    return (table.concat(out):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")), links
+end
+
 -- the live snapshot: compact keys, in the order they are dropped when the question and snapshot do not fit the chat lines (J.Pack)
-function J.Snapshot(question)
+function J.Snapshot(question, links)
+    if links == nil then question, links = J.Links(question) end
     local s = { q = cut(question, 200) }
+    if #links > 0 then s.links = links end
     local zone = call("GetRealZoneText") or call("GetZoneText")
     local sub = call("GetSubZoneText")
     if type(zone) == "string" and zone ~= "" then s.zone = zone end
@@ -169,7 +202,7 @@ function J.Snapshot(question)
 end
 
 ---------------------------------------------------------------- packing: sid|qid|json for the strip
-local DROP = { "lvlup", "loot", "group", "death", "items", "mp", "rest", "xp", "free", "inst", "gold", "target", "hp", "subzone" }
+local DROP = { "lvlup", "loot", "group", "death", "items", "mp", "rest", "xp", "free", "inst", "gold", "target", "hp", "subzone", "links" }
 
 -- -> payload, json | nil, message. Trims the snapshot (quests one by one, then the least useful fields, finally the question) until it fits `max` bytes.
 function J.Pack(sid, qid, snap, max)
@@ -181,6 +214,7 @@ function J.Pack(sid, qid, snap, max)
     local json = ns.Json.encode(s)
     local function fits() return #head + #json <= max end
     while not fits() and type(s.quests) == "table" and #s.quests > 1 do table.remove(s.quests); json = ns.Json.encode(s) end
+    while not fits() and type(s.links) == "table" and #s.links > 1 do table.remove(s.links); json = ns.Json.encode(s) end
     for _, k in ipairs(DROP) do
         if fits() then break end
         s[k] = nil; json = ns.Json.encode(s)
@@ -216,14 +250,15 @@ function J.PendingCount() return #order end
 function J.Used() return J.used end
 
 function J.Send(question)
-    question = tostring(question or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local links
+    question, links = J.Links(question)
     if question == "" then say(L["/john <question> - ask John; the answer opens in the John window"]); return false end
     if cur then say(L["John is still thinking about your last question."]); return false end
     if J.used >= J.SLOTS then say(string.format(L["John has used all %d answer slots this session. Type /reload to free them."], J.SLOTS)); return false end
     if not (ns.Json and ns.Strip) then say(L["John needs the Json and Strip files of TorporSim"]); return false end
     qseq = qseq + 1
     local qid = J.sid:sub(1, 6) .. string.format("%04d", qseq) -- unique across sessions: the site, server and TorporSync dedupe by id
-    local snap = J.Snapshot(question)
+    local snap = J.Snapshot(question, links)
     local payload, json = J.Pack(J.sid, qid, snap)
     if not payload then say(L["Could not pack the question: "] .. tostring(json)); return false end
     local okQ, enc = pcall(ns.Json.encode, question)

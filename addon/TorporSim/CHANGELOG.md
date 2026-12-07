@@ -1,5 +1,9 @@
 # TorporSim changelog
 
+## 4.16.1 (2026-12-07)
+- Fixed: asking John could make the game's graphics hang or crash right after the question was sent (seen on DirectX 12). TorporSim no longer changes screenshot settings while sending a question; it sets them once when you log in and puts them back when you log out.
+- Quest and item links work in `/john`: shift-click a quest or item into your question (for example `/john where should I go for [In Need of Relief]?`).
+
 ## 4.16.0 (2026-12-07)
 - Ask John in the game: `/john <question>` (for example `/john where do Bloodscalp Ears drop?`). The answer comes back in the John window a few seconds later. Needs the free TorporSync program running and the Ask John page open on aggro.torpor.dk; see the guide on the site.
 - Answers with places are marked for you: world map and minimap pins, the game's waypoint and an arrow with the distance. Click a coordinate in an answer to mark it (shift-click adds), or use Mark all / Clear marks.

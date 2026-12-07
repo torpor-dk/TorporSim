@@ -171,12 +171,21 @@ local function finish()
     token = token + 1
     cur = nil
     if frame then pcall(frame.Hide, frame) end
-    restoreCVars()
     busy = false
     S.frames = nil
     if _G.C_Timer and _G.C_Timer.After then _G.C_Timer.After(0.5, S.Pump) else S.Pump() end
 end
 S.Finish = finish
+
+-- screenshot CVars for the strip, set once while nothing is being captured (PLAYER_LOGIN) and restored at PLAYER_LOGOUT
+local prepared = false
+function S.Prepare()
+    if prepared then return end
+    prepared = true
+    setCVar("screenshotQuality", "10")
+    setCVar("screenshotFormat", "png") -- only when the client has this CVar (GetCVar gave a value)
+end
+function S.Restore() restoreCVars(); prepared = false end
 
 -- the capture of the first queued payload
 local function start(payload)
@@ -184,9 +193,9 @@ local function start(payload)
     if not okM then busy = false; return false end
     installFilter()
     suppressUntil = nowS() + 2
-    setCVar("screenshotQuality", "10")
-    setCVar("screenshotFormat", "png") -- only when the client has this CVar (GetCVar gave a value)
-    if not draw(m, S.CellPx()) then restoreCVars(); busy = false; return false end
+    -- no CVar is touched here: changing screenshot CVars right around Screenshot() hung the GPU on D3D12 (vkd3d, owner's PC,
+    -- gx.log "GPU Hung" 3 s after each question). They are set once at login (S.Prepare) and put back at logout.
+    if not draw(m, S.CellPx()) then busy = false; return false end
     S.frames, cur = 0, payload
     token = token + 1
     local mine = token
@@ -225,14 +234,16 @@ function S.Busy() return busy end
 function S.Queued() return #queue end
 
 function S.OnEvent(e)
-    if e == "PLAYER_REGEN_ENABLED" then S.Pump()
+    if e == "PLAYER_LOGIN" then S.Prepare()
+    elseif e == "PLAYER_LOGOUT" then S.Restore()
+    elseif e == "PLAYER_REGEN_ENABLED" then S.Pump()
     elseif (e == "SCREENSHOT_SUCCEEDED" or e == "SCREENSHOT_FAILED") and busy and cur and S.frames and S.frames > S.SHOW_FRAMES then finish() end
 end
 
 if _G.CreateFrame then
     pcall(function()
         local f = _G.CreateFrame("Frame")
-        for _, e in ipairs({ "PLAYER_REGEN_ENABLED", "SCREENSHOT_SUCCEEDED", "SCREENSHOT_FAILED" }) do pcall(f.RegisterEvent, f, e) end
+        for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_REGEN_ENABLED", "SCREENSHOT_SUCCEEDED", "SCREENSHOT_FAILED" }) do pcall(f.RegisterEvent, f, e) end
         f:SetScript("OnEvent", (ns.Guard or function(_, fn) return fn end)("Strip.OnEvent", function(_, e) S.OnEvent(e) end))
         S.events = f
     end)
