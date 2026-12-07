@@ -104,10 +104,12 @@ pub fn parse_question(payload: &[u8]) -> Option<(String, String, String)> {
     (token(sid) && token(qid) && !json.is_empty()).then(|| (sid.into(), qid.into(), json.into()))
 }
 
-/// `(ib, ts)` of the snapshot JSON: the first inbox slot the addon has never read this session, and the game's time() when it was taken.
-pub fn parse_schedule(json: &str) -> Option<(u8, u64)> {
+/// `(ib, ts, reads)` of the snapshot JSON: the first inbox slot the addon has never read this session, the game's time() when it was
+/// taken, and the addon's read schedule `rs` ("2,4,7"; empty when absent or invalid: the old inbox::READS).
+pub fn parse_schedule(json: &str) -> Option<(u8, u64, Vec<u64>)> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
-    Some((u8::try_from(v.get("ib")?.as_u64()?).ok()?, v.get("ts")?.as_u64()?))
+    let reads = v.get("rs").and_then(|r| r.as_str()).and_then(crate::inbox::parse_reads).unwrap_or_default();
+    Some((u8::try_from(v.get("ib")?.as_u64()?).ok()?, v.get("ts")?.as_u64()?, reads))
 }
 
 fn is_shot(name: &str) -> bool {
@@ -229,7 +231,9 @@ mod tests {
         assert_eq!(decode(&GrayImage::from_pixel(100, 50, image::Luma([0]))), None);
         // an intact strip decodes (control)
         assert!(decode(&render(&matrix, 12, 1920, 1080)).is_some_and(|p| p == payload.as_bytes()));
-        assert_eq!(parse_schedule(r#"{"q":"x","ib":3,"ts":1700000000}"#), Some((3, 1700000000)));
+        assert_eq!(parse_schedule(r#"{"q":"x","ib":3,"ts":1700000000}"#), Some((3, 1700000000, vec![])));
+        assert_eq!(parse_schedule(r#"{"ib":3,"ts":5,"rs":"2,4,7"}"#), Some((3, 5, vec![2, 4, 7])));
+        assert_eq!(parse_schedule(r#"{"ib":3,"ts":5,"rs":"2,2,7"}"#), Some((3, 5, vec![])), "invalid rs: old schedule");
         assert_eq!(parse_schedule(r#"{"q":"x","ib":3}"#), None);
         assert_eq!(parse_schedule(r#"{"ib":999,"ts":1}"#), None);
         assert!(parse_question(b"abc|q0001|{}").is_none() && parse_question(b"sess1234|q0001|").is_none() && parse_question(b"sess1234|q 01|{}").is_none());

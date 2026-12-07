@@ -192,8 +192,8 @@ fn ask_relay_and_answers_land_in_inbox_slots() {
     assert!(m.log.lock().unwrap()[1].1.contains("after=c1&wait=1"));
     let ad = t.path().join("AddOns");
     d.update_state(|st| {
-        inbox::note_ask(st, "q1", 1, 1000);
-        inbox::note_ask(st, "q2", 1, 1000);
+        inbox::note_ask(st, "q1", 1, 1000, vec![]);
+        inbox::note_ask(st, "q2", 1, 1000, vec![]);
     })
     .unwrap();
     // q1 answered 1 s after its strip (read at +3 s: slot 1), q2 8 s after (read at +12 s: slot 2)

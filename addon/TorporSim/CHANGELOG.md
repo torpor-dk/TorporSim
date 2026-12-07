@@ -1,5 +1,9 @@
 # TorporSim changelog
 
+## 4.17.0 (2026-12-07)
+- John's answers show up in game sooner: with TorporSync 0.2.0 the addon checks for the answer more often (after 2, 4, 7, 11, 16, 23, 33, 50 and 75 seconds instead of 3, 12, 30 and 75). Update both, then restart WoW once. With an older TorporSync everything keeps working at the old pace.
+- TorporSync 0.2.0 also fixes a loop that could use a whole CPU core while it ran.
+
 ## 4.16.2 (2026-12-07)
 - Fixed for good: asking John could still hang the game's graphics now and then (DirectX 12). TorporSim no longer changes your screenshot settings at all; a question is sent with the same kind of screenshot as Print Screen.
 

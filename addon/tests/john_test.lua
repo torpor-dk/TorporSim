@@ -46,7 +46,9 @@ local function setup(o)
         local v = o.slots and o.slots[n]
         _G[string.format("TorporSimInbox%02d", n)] = v
         return true
-    end, IsAddOnLoaded = function(name) for _, l in ipairs(loaded) do if l == name then return true end end return false end }
+    end, IsAddOnLoaded = function(name) for _, l in ipairs(loaded) do if l == name then return true end end return false end,
+        GetAddOnMetadata = o.meta and function(name, field) if o.meta == "boom" then error("boom") end
+            assert(name == "TorporSim_Inbox01" and field == "X-TorporSync-Reads"); return o.meta end or nil }
     _G.C_VoiceChat = nil
     _G.SlashCmdList = {}
     local ns = Mock.load("Json", "Settings", "Ed25519", "Export", "Import", "Attune", "Way", "Guide", "Strip", "Zones", "Marks", "John")
@@ -339,6 +341,33 @@ T.test_one_question_in_flight_and_the_strip_carries_ib_and_ts = wrap(function()
     for _ = 1, 4 do fire() end
     assert(J.Send("fourth"))
     eq(ns.JsonDecode(select(3, unpack3(got[3]))).ib, 7)
+end)
+
+-- schedule matrix: the toc of TorporSim_Inbox01 advertises a schedule (new TorporSync); the strip says which one the addon uses (rs)
+T.test_advertised_schedule_matrix = wrap(function()
+    local function ask(meta)
+        local ns = setup({ meta = meta })
+        local got = {}
+        ns.Strip.Send = function(p) got[#got + 1] = p end
+        assert(ns.John.Send("q"))
+        return ns.John, ns.JsonDecode((got[1]:match("^[^|]*|[^|]*|(.*)$")))
+    end
+    local J, snap = ask("2,4,7,11,16,23,33,50,75")
+    eq(table.concat(J.SCHEDULE, ","), "2,4,7,11,16,23,33,50,75"); eq(snap.rs, "2,4,7,11,16,23,33,50,75")
+    eq(timers[1].d, 2, "first read at ts+2")
+    assert(J.StatusText():find("check 1 of 9", 1, true), J.StatusText())
+    for i = 1, 8 do fire() end
+    eq(now - 1700000000, 50, "the eighth read ran at ts+50"); eq(timers[#timers].d, 25, "the ninth is 25 s later (ts+75)")
+    eq(J.Used(), 8, "one slot per read")
+    -- old TorporSync (no metadata): old schedule, no rs
+    J, snap = ask(nil)
+    eq(table.concat(J.SCHEDULE, ","), "3,12,30,75"); eq(snap.rs, nil); eq(timers[1].d, 3)
+    assert(J.StatusText():find("check 1 of 4", 1, true), J.StatusText())
+    -- invalid or throwing metadata: old schedule, no rs
+    for _, bad in ipairs({ "", "5,5,6", "9,3", "0,4", "1,2,3,4,5,6,7,8,9,10,11,12,13", "1,121", "a,b", "2,4,", "boom" }) do
+        J, snap = ask(bad)
+        eq(table.concat(J.SCHEDULE, ","), "3,12,30,75", bad); eq(snap.rs, nil, bad)
+    end
 end)
 
 T.test_idle_never_reads_an_inbox = wrap(function()

@@ -4,7 +4,10 @@
 -- Answer in: TorporSync writes the answer into a LoadOnDemand addon TorporSim_Inbox01..60 (Inbox.lua sets the global TorporSimInboxNN).
 -- An addon loads once per session (an empty one stays empty), so a slot is read on a fixed SCHEDULE both sides compute: the strip carries
 -- `ts` (game time() when the question was taken) and `ib` (the next never-read slot); slot ib is loaded at ts+3 s, ib+1 at ts+12, ib+2
--- at ts+30, ib+3 at ts+75, then we give up. TorporSync writes the answer into the slot of the first read still to come (inbox.rs pick).
+-- at ts+30, ib+3 at ts+75, then we give up (the old schedule). A newer TorporSync advertises a denser one (2,4,7,11,16,23,33,50,75) in the
+-- `## X-TorporSync-Reads` line of TorporSim_Inbox01.toc, read here at load without loading the addon; when it is valid we use it and the
+-- strip carries it as `rs`, so TorporSync (old schedule when `rs` is absent) and addon always agree. A question that goes unanswered uses
+-- one slot per read (9 of 60 with the dense schedule). TorporSync writes the answer into the slot of the first read still to come (inbox.rs pick).
 -- A slot is used up when it is read: /reload gives all 60 back. One question is in flight at a time. An entry may carry voice = "slotNN": Voice/slotNN.ogg (60 shipped silent
 -- placeholders that TorporSync overwrites with the spoken answer) is played once on the Dialog channel; a played slot is never replayed
 -- (the game caches a sound after its first play). The answer shows in the John window; a `guide` field is offered as a guide (Guide.lua).
@@ -20,7 +23,30 @@ local J = {}
 ns.John = J
 
 J.SLOTS, J.WARN_AT = 60, 50
-J.SCHEDULE = { 3, 12, 30, 75 } -- seconds after the question's ts at which slot ib, ib+1, ... is read (keep in step with torporsync inbox.rs READS)
+J.OLD_SCHEDULE = { 3, 12, 30, 75 } -- keep in step with torporsync inbox.rs READS
+J.SCHEDULE = J.OLD_SCHEDULE -- seconds after the question's ts at which slot ib, ib+1, ... is read
+J.advertised = false -- true when J.SCHEDULE came from the inbox toc (then the strip carries it as rs)
+-- "2,4,7" -> { 2, 4, 7 } when strictly increasing, at most 12 ints within 1..120; else nil (same rules as torporsync inbox::parse_reads)
+function J.ParseReads(s)
+    if type(s) ~= "string" then return nil end
+    local t, prev = {}, 0
+    for v in (s .. ","):gmatch("([^,]*),") do
+        local n = v:match("^%s*(%d+)%s*$") and tonumber(v)
+        if not n or n <= prev or n > 120 or #t >= 12 then return nil end
+        t[#t + 1], prev = n, n
+    end
+    return #t > 0 and t or nil
+end
+function J.LoadSchedule()
+    J.SCHEDULE, J.advertised = J.OLD_SCHEDULE, false
+    local ok, v = pcall(function()
+        local get = (_G.C_AddOns and _G.C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
+        return get("TorporSim_Inbox01", "X-TorporSync-Reads")
+    end)
+    local t = ok and J.ParseReads(v)
+    if t then J.SCHEDULE, J.advertised = t, true end
+    return J.SCHEDULE
+end
 local function now() return (_G.time or os.time)() end
 local function say(m) pcall(print, "|cffF0B938TorporSim:|r " .. m) end
 local function call(name, ...)
@@ -198,6 +224,7 @@ function J.Snapshot(question, links)
     local g = groupInfo()
     if g then s.group = g end
     s.ts, s.ib = now(), J.used + 1 -- the read schedule starts at ts with slot ib (never dropped from the strip)
+    if J.advertised then s.rs = table.concat(J.SCHEDULE, ",") end -- an advertised schedule rides along (never dropped; <= 55 bytes of JSON)
     return s
 end
 
@@ -226,7 +253,7 @@ end
 
 ---------------------------------------------------------------- session, pending questions, chat filters
 J.used, J.burnt = 0, 0
-local cur -- the question in flight: { ts =, ib =, step = reads done }
+local cur -- the question in flight: { ts =, ib =, step = reads done, sched = its read schedule }
 local note -- why the last question got no answer (shown under the answers)
 local pending, order = {}, {}
 local ans
@@ -245,6 +272,7 @@ function J.NewSession()
     pending, order, qseq, cur = {}, {}, 0, nil
 end
 J.NewSession()
+J.LoadSchedule()
 
 function J.PendingCount() return #order end
 function J.Used() return J.used end
@@ -267,7 +295,7 @@ function J.Send(question)
     J.Remember(question)
     pending[qid] = { t = now(), q = question }
     order[#order + 1] = qid
-    cur = { ts = snap.ts, ib = snap.ib, step = 1 }
+    cur = { ts = snap.ts, ib = snap.ib, step = 1, sched = J.SCHEDULE }
     if ns.Strip then ns.Strip.Send(payload) end
     say(L["Asking John..."])
     J.Schedule()
@@ -475,7 +503,7 @@ function J.Schedule()
     local C = _G.C_Timer
     if sched or not cur or not (C and type(C.After) == "function") then return end
     sched = true
-    C.After(math.max(0, cur.ts + J.SCHEDULE[cur.step] - now()), tick)
+    C.After(math.max(0, cur.ts + cur.sched[cur.step] - now()), tick)
 end
 tick = (ns.Guard or function(_, f) return f end)("John.Poll", function()
     sched = false
@@ -484,7 +512,7 @@ tick = (ns.Guard or function(_, f) return f end)("John.Poll", function()
     if r == "answer" then return end
     if r == "missing" or r == "full" then return finish() end
     cur.step = cur.step + 1
-    if cur.step > #J.SCHEDULE then return finish(L["No answer from John - is TorporSync running and Ask John open?"]) end
+    if cur.step > #cur.sched then return finish(L["No answer from John - is TorporSync running and Ask John open?"]) end
     J.Schedule()
 end)
 
@@ -562,11 +590,11 @@ local function transcript()
     return table.concat(out, "\n\n"), out, qi, ai -- qi, ai: where the newest answer's question and "John" header are in `out`
 end
 
--- "John is thinking... (answer in ~5 s, check 1 of 4)" while a question is in flight (the next read of the schedule), else the last note
+-- "John is thinking... (answer in ~5 s, check 1 of 4)" (of 9 with the dense schedule) while a question is in flight (the next read of the schedule), else the last note
 function J.StatusText()
     if not cur then return note and TH.Hex("warn", note) or "" end
-    local left = math.ceil(cur.ts + (J.SCHEDULE[cur.step] or J.SCHEDULE[#J.SCHEDULE]) - now())
-    if left > 0 then return string.format(L["John is thinking... (answer in ~%d s, check %d of %d)"], left, cur.step, #J.SCHEDULE) end
+    local left = math.ceil(cur.ts + (cur.sched[cur.step] or cur.sched[#cur.sched]) - now())
+    if left > 0 then return string.format(L["John is thinking... (answer in ~%d s, check %d of %d)"], left, cur.step, #cur.sched) end
     return L["John is thinking... (looking for the answer)"]
 end
 function J.SetWait()

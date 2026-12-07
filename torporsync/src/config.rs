@@ -28,12 +28,15 @@ pub struct State {
     pub asks: Vec<Ask>, // questions of this session waiting for their answer
 }
 
-/// Read schedule of one question (from its strip): the addon reads slot `ib` at game time `ts` + 6 s, and so on (inbox::READS).
+/// Read schedule of one question (from its strip): the addon reads slot `ib` at game time `ts` + reads[0] s, and so on.
+/// `reads` empty: the old inbox::READS (no `rs` in the strip, or an old state file).
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Ask {
     pub id: String,
     pub ib: u8,
     pub ts: u64,
+    #[serde(default)]
+    pub reads: Vec<u64>,
 }
 
 /// Where everything lives. `TORPORSYNC_HOME` puts all of it under one folder (tests, portable use).

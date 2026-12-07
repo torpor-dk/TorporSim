@@ -81,7 +81,7 @@ fn up_loop(api: &Api, dirs: &Dirs, wow: &Path) {
     }
     let (tx, rx) = mpsc::channel();
     let w = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
-        if let Ok(e) = e {
+        if let Ok(e) = e && wakes(&e.kind) {
             for p in e.paths {
                 if up::is_ours(&p) {
                     let _ = tx.send(p);
@@ -116,13 +116,22 @@ fn ask(api: &Api, dirs: &Dirs, wow: &Path, payload: &[u8]) {
     }
     let _ = dirs.update_state(|st| {
         let _ = inbox::observe_session(&addons(wow), st, &sid);
-        if let Some((ib, ts)) = sched {
-            inbox::note_ask(st, &qid, ib, ts);
+        if let Some((ib, ts, reads)) = sched {
+            inbox::note_ask(st, &qid, ib, ts, reads);
         }
     });
     match api::retry(&api::backoff()[..3], || api.ask_relay(&sid, &qid, &URL_SAFE_NO_PAD.encode(json.as_bytes()))) {
         Ok(()) => dirs.log(&format!("question {qid} sent to John")),
         Err(e) => dirs.log(&format!("ask relay: {e}")),
+    }
+}
+
+/// Only a file being created, written, renamed or removed wakes a loop. Access events (open/read/close without writing) must not:
+/// the loop's own scan opens the folder and its files, so waking on them made shot_loop spin at 100 % CPU (owner's PC, 2026-12-07).
+fn wakes(k: &notify::EventKind) -> bool {
+    match k {
+        notify::EventKind::Access(a) => matches!(a, notify::event::AccessKind::Close(notify::event::AccessMode::Write)),
+        _ => true,
     }
 }
 
@@ -132,8 +141,10 @@ fn shot_loop(api: &Api, dirs: &Dirs, wow: &Path) {
     let dir = wow.join("Screenshots");
     let mut seen = strip::list(&dir);
     let (tx, rx) = mpsc::channel();
-    let mut w = notify::recommended_watcher(move |_: notify::Result<notify::Event>| {
-        let _ = tx.send(());
+    let mut w = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
+        if e.is_ok_and(|e| wakes(&e.kind)) {
+            let _ = tx.send(());
+        }
     })
     .map_err(|e| dirs.log(&format!("cannot watch screenshots: {e}")))
     .ok();
@@ -241,5 +252,22 @@ mod tests {
         assert_eq!(plan(true, false), vec![Step::Install, Step::Link, Step::Run], "link before run");
         assert_eq!(plan(false, true), vec![Step::AskWow]);
         assert_eq!(plan(false, false), vec![Step::AskWow], "nothing else without the game folder");
+    }
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::wakes;
+    use notify::event::{AccessKind, AccessMode, CreateKind, EventKind, ModifyKind, RemoveKind};
+
+    #[test]
+    fn own_reads_do_not_wake_a_loop_but_new_or_changed_files_do() {
+        assert!(!wakes(&EventKind::Access(AccessKind::Open(AccessMode::Any))));
+        assert!(!wakes(&EventKind::Access(AccessKind::Close(AccessMode::Read))));
+        assert!(!wakes(&EventKind::Access(AccessKind::Read)));
+        assert!(wakes(&EventKind::Access(AccessKind::Close(AccessMode::Write))), "a finished write is real");
+        assert!(wakes(&EventKind::Create(CreateKind::File)));
+        assert!(wakes(&EventKind::Modify(ModifyKind::Any)));
+        assert!(wakes(&EventKind::Remove(RemoveKind::File)));
     }
 }
