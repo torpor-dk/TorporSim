@@ -258,6 +258,11 @@ function P.Export()
     p.stats = statistics()
     local cal = ns.Calendar
     if type(cal) == "table" and cal.Get then local ok, l = pcall(cal.Get); if ok then p.calendar = l end end
+    local ss = ns.Session
+    if type(ss) == "table" then
+        local ok, l = pcall(ss.LastSession); if ok then p.lastSession = l end
+        local ok2, h = pcall(ss.History); if ok2 then p.sessions = h end
+    end
     if next(p) == nil then return nil end
     return p
 end

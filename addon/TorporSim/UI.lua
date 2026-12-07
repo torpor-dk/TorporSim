@@ -624,82 +624,89 @@ function UI.Probe()
   return table.concat(t, "\n")
 end
 
-local HELP = {
-  "TorporSim:",
-  "/tsim - export your character (TSIM-CHAR1 string, bags included) for wowsim.torpor.dk",
-  "/tsim raid - inspect raid/party members in range and export them all (TSIM-RAID1 string)",
-  "/tsim ah - full auction house scan (AH open; one every 15 min), else show the last scan (TSIM-AH1); /tsim ah 2 - part 2",
-  "/tsim guild - guild roster with offline members for aggro.torpor.dk (TSIM-GUILD1); /tsim guild 2 - part 2",
-  "/tsim war - Warlords Forever PvP lists (bounties, Kill On Sight, kill ladder, war effort) for aggro.torpor.dk (TSIM-WAR1); /tsim war 2 - part 2",
-  "/tsim all (or /tsim officer) - everything in one string for aggro.torpor.dk (TSIM-ALL1): characters, guild, Warlords lists, AH scans, runs; /tsim all 2 - part 2",
-  "/tsim import - paste a plan string (TSIM-PLAN1); /tsim list - drop list; /tsim gear - Sim plan tab",
-  "/tsim upgrades - Gear Planner; /tsim bis - BiS lists; /tsim chars - your characters; /tsim talents - talents",
-  "/tsim order - paste guild order strings (TSIM-ORDER1) from aggro.torpor.dk; at the mailbox, COD mails within an order's cap get a Pay COD button",
-  "/tsim attune - attunements and keys; /tsim way - their next steps; /tsim way ony - waypoint to Onyxia's next step",
-  "/tsim tracker - dungeon tracker; /tsim run - last end-of-run card (/tsim run 2 - the one before; last 10 kept)",
-  "/tsim tabs - reset hidden/moved tabs; /tsim scale 0.9 - window size (Ctrl+wheel)",
-  "/tsim show - show/hide the window; /tsim ofa - TorporSim's page in the OneForAll window",
-  "/tsim minimap - show/hide the minimap button; /tsim probe - check client APIs",
-  "/tsim <itemlink> - export with that item; /tsim help - this help",
-}
-local function help() for _, l in ipairs(HELP) do print(L[l]) end end
-
--- old (Danish) command names keep working, unlisted
-local ALIAS = { liste = "list", vis = "show", ["hj\195\166lp"] = "help", upgrade = "upgrades", level = "upgrades" }
-
 local function openOr(key, fallback)
   if tabs[key] then return UI.Open(key) end
   return UI.Show(fallback())
 end
 
-function UI.Slash(msg)
-  msg = (msg or ""):gsub("^%s+", ""):gsub("%s+$", "")
-  if msg == "probe" then return UI.Show(UI.Probe()) end
-  msg = ALIAS[msg] or msg
-  if msg == "list" then return openOr("liste", function() return ns.ListText and ns.ListText() or L["Not loaded"] end) end
-  if msg == "gear" then return openOr("gear", function() return L["The Gear tab is not loaded"] end) end
-  if msg == "upgrades" then return openOr("level", function() return L["The Upgrades tab is not loaded"] end) end
-  local ah = msg == "ah" and "" or msg:match("^ah%s+(%d+)$")
-  if ah then if ns.AH then return ns.AH.Command(ah) end; return print(L["Not loaded"]) end
-  local gd = msg == "guild" and "" or msg:match("^guild%s+(%d+)$")
-  if gd then if ns.Guild then return ns.Guild.Command(gd) end; return print(L["Not loaded"]) end
-  local wr = msg == "war" and "" or msg:match("^war%s+(%d+)$")
-  if wr then if ns.War then return ns.War.Command(wr) end; return print(L["Not loaded"]) end
-  local al = (msg == "all" or msg == "officer") and "" or msg:match("^all%s+(%d+)$") or msg:match("^officer%s+(%d+)$")
-  if al then if ns.All then return ns.All.Command(al) end; return print(L["Not loaded"]) end
-  if msg == "raid" then if ns.Raid then return ns.Raid.Start() end; return print(L["TorporSim: raid export is not loaded"]) end
-  if msg == "import" then return UI.ShowImport() end
-  if msg == "order" or msg == "orders" then return UI.ShowImport("order") end
-  if msg == "bis" or msg == "chars" or msg == "talents" or msg == "attune" then return openOr(msg, function() return L["Not loaded"] end) end
-  if msg == "tracker" then if ns.Tracker then return ns.Tracker.Toggle() end; return print(L["Not loaded"]) end
-  local rn = msg == "run" and "1" or msg:match("^run%s+(%d+)$")
-  if rn then
-    if not ns.Tracker then return print(L["Not loaded"]) end
-    if not ns.Tracker.ShowCard(tonumber(rn)) then print(L["TorporSim: no run card yet"]) end
-    return
-  end
-  local wy = msg == "way" and "" or msg:match("^way%s+(.+)$")
-  if wy then if ns.Way then return ns.Way.Command(wy) end; return print(L["Not loaded"]) end
-  if msg == "tabs" then return UI.ResetTabs() end
-  local sc = msg == "scale" and "" or msg:match("^scale%s+(.+)$")
-  if sc then
-    local v = UI.SetScale(sc ~= "" and sc or 1)
-    if not v then return print(L["TorporSim: scale must be a number from 0.6 to 1.4, e.g. /tsim scale 0.9"]) end
-    return print(string.format(L["TorporSim: window scale %.2f"], v))
-  end
-  if msg == "show" then return UI.Toggle() end
-  if msg == "ofa" then
-    if ns.OFA and ns.OFA.Open() then return end
-    return print(L["TorporSim: OneForAll is not loaded (or too old for its plugin API)"])
-  end
-  if msg == "minimap" then toggleMinimap(); if UI.optMap then UI.optMap:SetChecked(ui().minimap) end; return end
-  if msg == "help" then return help() end
-  local o = {}
-  if msg == "bags" then o.bags = true
-  elseif msg:find("|Hitem:", 1, true) then o.items = {msg}
-  elseif msg ~= "" then return help() end
+-- ONE table drives both /tsim help and the dispatcher, so help can never miss a command. Each entry: group, names (first = shown, the
+-- rest aliases), usage, one help line, run(rest). rest is what follows the command word; `digits` entries accept "" or a number only.
+local GROUPS = { "Export & import", "Craft queue", "Session & timer", "Tips", "Calendar", "Settings", "Windows & guides" }
+local function loaded(mod, fn) return function(r) if ns[mod] then return fn(ns[mod], r) end; return print(L["Not loaded"]) end end
+local function opens(key) return function() return openOr(key, function() return L["Not loaded"] end) end end
+local function exportNow2(o)
   if not ns.BuildExport then return UI.Show(L["Export is not loaded"]) end
   UI.Show(buildExport(o), L["Export to wowsim.torpor.dk"])
+end
+local CMDS = {
+  { "Export & import", { "export" }, "/tsim export", "export your character (TSIM-CHAR1 string) for wowsim.torpor.dk and the guild site", function() exportNow2({}) end },
+  { "Export & import", { "raid" }, "/tsim raid", "inspect raid/party members in range and export them all (TSIM-RAID1)", loaded("Raid", function(m) return m.Start() end) },
+  { "Export & import", { "ah" }, "/tsim ah [2]", "auction house scan (AH open; one every 15 min), else the last scan", loaded("AH", function(m, r) return m.Command(r) end), true },
+  { "Export & import", { "guild" }, "/tsim guild [2]", "guild roster incl. offline members for aggro.torpor.dk", loaded("Guild", function(m, r) return m.Command(r) end), true },
+  { "Export & import", { "war" }, "/tsim war [2]", "Warlords Forever PvP lists for aggro.torpor.dk", loaded("War", function(m, r) return m.Command(r) end), true },
+  { "Export & import", { "all", "officer" }, "/tsim all [2]", "everything in one string for aggro.torpor.dk (TSIM-ALL1)", loaded("All", function(m, r) return m.Command(r) end), true },
+  { "Export & import", { "import" }, "/tsim import", "paste a plan string (TSIM-PLAN1) or a craft queue", function() return UI.ShowImport() end },
+  { "Export & import", { "order", "orders" }, "/tsim order", "paste guild order strings; COD mails within an order's cap get a Pay COD button", function() return UI.ShowImport("order") end },
+  { "Craft queue", { "queue" }, "/tsim queue", "paste a craft queue from aggro.torpor.dk; a panel then shows beside the trade skill window", function() return UI.ShowImport() end },
+  { "Session & timer", { "session" }, "/tsim session [minutes|timer|off]", "session panel and play timer (timer = your default from options)", loaded("Session", function(m, r) return m.Command(r) end) },
+  { "Tips", { "tips" }, "/tsim tips [on|off]", "one-line hints for new players", loaded("Tips", function(m, r) return m.Command(r) end) },
+  { "Calendar", { "calendar" }, "/tsim calendar [on|off]", "send the game's calendar (holidays, resets) with the export", loaded("Calendar", function(m, r) return m.Command(r) end) },
+  { "Settings", { "options", "settings" }, "/tsim options", "settings panel: panels, tips, reminders, timer default", loaded("Settings", function(m) return m.Open() end) },
+  { "Settings", { "scale" }, "/tsim scale 0.9", "window size 0.6 to 1.4 (Ctrl+wheel)", function(r)
+    local v = UI.SetScale(r ~= "" and r or 1)
+    if not v then return print(L["TorporSim: scale must be a number from 0.6 to 1.4, e.g. /tsim scale 0.9"]) end
+    return print(string.format(L["TorporSim: window scale %.2f"], v))
+  end },
+  { "Settings", { "tabs" }, "/tsim tabs", "reset hidden/moved tabs", function() return UI.ResetTabs() end },
+  { "Settings", { "minimap" }, "/tsim minimap", "show/hide the minimap button", function() toggleMinimap(); if UI.optMap then UI.optMap:SetChecked(ui().minimap) end end },
+  { "Settings", { "probe" }, "/tsim probe", "check client APIs", function() return UI.Show(UI.Probe()) end },
+  { "Settings", { "help" }, "/tsim help", "this list", function() return UI.Help() end },
+  { "Windows & guides", { "show" }, "/tsim show", "show/hide the window", function() return UI.Toggle() end },
+  { "Windows & guides", { "list" }, "/tsim list", "drop list", function() return openOr("liste", function() return ns.ListText and ns.ListText() or L["Not loaded"] end) end },
+  { "Windows & guides", { "gear" }, "/tsim gear", "Sim plan tab", function() return openOr("gear", function() return L["The Gear tab is not loaded"] end) end },
+  { "Windows & guides", { "upgrades" }, "/tsim upgrades", "Gear Planner", function() return openOr("level", function() return L["The Upgrades tab is not loaded"] end) end },
+  { "Windows & guides", { "bis" }, "/tsim bis", "BiS lists", opens("bis") },
+  { "Windows & guides", { "chars" }, "/tsim chars", "your characters", opens("chars") },
+  { "Windows & guides", { "talents" }, "/tsim talents", "talents", opens("talents") },
+  { "Windows & guides", { "attune" }, "/tsim attune", "attunements and keys", opens("attune") },
+  { "Windows & guides", { "way" }, "/tsim way [ony]", "next attunement steps; a waypoint to a step", loaded("Way", function(m, r) return m.Command(r) end) },
+  { "Windows & guides", { "tracker" }, "/tsim tracker", "dungeon tracker", loaded("Tracker", function(m) return m.Toggle() end) },
+  { "Windows & guides", { "run" }, "/tsim run [2]", "end-of-run card (the one before with 2; last 10 kept)", function(r)
+    if not ns.Tracker then return print(L["Not loaded"]) end
+    if not ns.Tracker.ShowCard(tonumber(r) or 1) then print(L["TorporSim: no run card yet"]) end
+  end, true },
+  { "Windows & guides", { "ofa" }, "/tsim ofa", "TorporSim's page in the OneForAll window", function()
+    if ns.OFA and ns.OFA.Open() then return end
+    return print(L["TorporSim: OneForAll is not loaded (or too old for its plugin API)"])
+  end },
+}
+UI.Commands = CMDS
+local BYNAME = {}
+for _, c in ipairs(CMDS) do for _, n in ipairs(c[2]) do BYNAME[n] = c end end
+
+function UI.Help()
+  print(L["TorporSim - type /tsim <command>:"])
+  for _, g in ipairs(GROUPS) do
+    print("|cffF0B938" .. L[g] .. "|r")
+    for _, c in ipairs(CMDS) do if c[1] == g then print("  " .. c[3] .. " - " .. L[c[4]]) end end
+  end
+  print(L["/tsim <itemlink> exports with that item; /tsim bags lists bags in the export."])
+end
+
+-- old (Danish) command names keep working, unlisted
+local ALIAS = { liste = "list", vis = "show", ["hj\195\166lp"] = "help", upgrade = "upgrades", level = "upgrades" }
+
+function UI.Slash(msg)
+  msg = (msg or ""):gsub("^%s+", ""):gsub("%s+$", "")
+  if msg == "" then exportNow2({}); return print(L["TorporSim: /tsim help lists every command"]) end -- plain /tsim opens the export, as the site tells people
+  if msg:find("|Hitem:", 1, true) then return exportNow2({ items = { msg } }) end
+  local word, rest = msg:match("^(%S+)%s*(.-)$")
+  word = word:lower()
+  word = ALIAS[word] or word
+  if word == "bags" then return exportNow2({ bags = true }) end
+  local c = BYNAME[word]
+  if not c or (c[6] and rest ~= "" and not rest:match("^%d+$")) then return print(L["Unknown command, type /tsim help"]) end
+  return c[5](rest)
 end
 SLASH_TORPORSIM1 = "/tsim"
 if not SlashCmdList then SlashCmdList = {} end

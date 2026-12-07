@@ -1,5 +1,12 @@
 # TorporSim changelog
 
+## 4.13.0 (2026-12-07)
+- /tsim session: a small movable panel with this login's time, XP and XP/hour, time to level, rested %, quests, kills, gold, loot and deaths; personal records with a "New record!" line; /tsim session 30 sets a gentle play timer (nudge at 5 minutes left and at the end). The last session and a 60-session history go to the guild site.
+- /tsim tips on|off: one-line hints for new players (default on below level 20): training, repair, full bags, hearthstone in a capital, full rested XP, zones too hard for you. At most one every 2 minutes, never in combat.
+- /tsim help lists every command in groups (plain /tsim still opens the export, as before; /tsim export does the same). Unknown commands answer "Unknown command, type /tsim help".
+- /tsim options: a settings panel (also under Interface Options when the client has it): session panel at login, tips on/off and beyond level 20, craft queue auto-show, calendar export, export reminder, and the default parent timer (15-120 min; /tsim session timer uses it). /tsim calendar on|off.
+- After an update, three short "what's new" lines once; a gentle chat line at login when your last export is over 3 days old (once a day, never in combat).
+
 ## 4.12.0 (2026-12-07)
 - The export carries the game's own calendar (holidays, battleground weekends, Darkmoon Faire, raid resets; never your personal or guild invites) so aggro.torpor.dk can show them.
 

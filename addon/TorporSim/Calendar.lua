@@ -74,9 +74,17 @@ function C.Scan()
 end
 
 function C.Get()
+    if ns.Settings and not ns.Settings.Get("calendarExport") then return nil end
     local db = _G.TorporSimDB
     local l = type(db) == "table" and db.calendar
     return (type(l) == "table" and #l > 0) and l or nil
+end
+
+function C.Command(arg)
+    arg = (arg or ""):lower()
+    local cfg = ns.Settings
+    if cfg and (arg == "on" or arg == "off") then cfg.Set("calendarExport", arg == "on") end
+    pcall(print, "|cffF0B938TorporSim:|r calendar export is " .. ((not cfg or cfg.Get("calendarExport")) and "on" or "off") .. " (/tsim calendar on|off)")
 end
 
 local opened

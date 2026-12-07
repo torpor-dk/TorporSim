@@ -267,6 +267,7 @@ if _G.CreateFrame then
                 end
                 return Q.Refresh()
             end
+            if ns.Settings and not ns.Settings.Get("queueAutoShow") then return end
             return Q.Open(true)
         end
         if e == "UNIT_SPELLCAST_SUCCEEDED" then if a == "player" then Q.OnCast(c) end return end
