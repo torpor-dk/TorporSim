@@ -265,6 +265,7 @@ function ns.MigratePlans(db)
 end
 
 function ns.ImportPlan(s)
+    if type(s) == "string" and s:find("^%s*TSIM%-QUEUE1:") and ns.Queue then return ns.Queue.Import(s) end -- craft queue (Queue.lua)
     local ok, p, msg = pcall(ns.DecodePlan, s)
     if not ok then return false, BAD end
     if not p then return false, msg end

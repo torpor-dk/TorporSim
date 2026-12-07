@@ -1,5 +1,9 @@
 # TorporSim changelog
 
+## 4.11.0 (2026-12-07)
+- The export also carries your in-game achievements and statistics (creatures killed, deaths, boss kills, quests completed...) when the client has them, so the guild achievements page counts them fresh.
+- Craft queue: queue recipes on aggro.torpor.dk, import the string (/tsim queue), and a panel beside the trade skill window lists them with reagents and a Craft next button. Lines count down as you craft.
+
 ## 4.10.0 (2026-12-07)
 - Attunements: WoW: Forever's own chains (City of Dalaran, Krol'dok Compound Key) with step guide and map pins; Molten Core, Blackwing Lair and Naxxramas are hidden (not on Forever). Better step texts for the UBRS seal and the Scholomance key.
 - The export now carries your character progress (completed quests, quest log objectives, reputations, XP, hearthstone, gold, weapon skills) for aggro.torpor.dk.

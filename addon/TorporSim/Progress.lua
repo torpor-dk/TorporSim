@@ -1,4 +1,4 @@
--- TorporSim: character progress, exported in TSIM-CHAR1 as `progress: { done, log, reps, xp, bind, money, skills, spells, trainer, lockouts, kills, loot, xpZones, res, items }` (Export.lua).
+-- TorporSim: character progress, exported in TSIM-CHAR1 as `progress: { done, log, reps, xp, bind, money, skills, spells, trainer, lockouts, kills, loot, xpZones, res, items, achievements, stats }` (Export.lua).
 -- done = completed quest ids as ascending ranges "1-3,7"; log = quest log entries with objectives; reps = faction standings;
 -- skills = weapon skills only. Every client call is under pcall: a missing API loses only its own field. Lua 5.1 only.
 local _, ns = ...
@@ -189,6 +189,42 @@ local function items(bank)
     return tail(list, 400)
 end
 
+-- in-game achievements { id, done, at? } (cap 500) and statistics { cat, name, qty } (cap 400); absent API = nil. Only when the client has the API.
+local function achievements()
+    local cats = call("GetCategoryList")
+    if type(cats) ~= "table" then return nil end
+    local out = {}
+    for _, c in ipairs(cats) do
+        for i = 1, num(call("GetCategoryNumAchievements", c)) or 0 do
+            local id, _, _, done, month, day, year = call("GetAchievementInfo", c, i)
+            id = tonumber(id)
+            if id and #out < 500 then
+                local e = { id = id, done = done and true or false }
+                if done and tonumber(month) and tonumber(day) and tonumber(year) then
+                    e.at = string.format("%04d-%02d-%02d", 2000 + tonumber(year) % 100, month, day)
+                end
+                out[#out + 1] = e
+            end
+        end
+    end
+    return #out > 0 and out or nil
+end
+
+local function statistics()
+    local cats = call("GetStatisticsCategoryList")
+    if type(cats) ~= "table" then return nil end
+    local out = {}
+    for _, c in ipairs(cats) do
+        local cname = call("GetCategoryInfo", c)
+        for i = 1, num(call("GetCategoryNumAchievements", c)) or 0 do
+            local id, name = call("GetAchievementInfo", c, i)
+            local v = id and tonumber((tostring(call("GetStatistic", id) or ""):gsub("[,%.%s]", "")))
+            if v and type(name) == "string" and type(cname) == "string" and #out < 400 then out[#out + 1] = { cat = cname, name = name, qty = v } end
+        end
+    end
+    return #out > 0 and out or nil
+end
+
 local function logged()
     local L = ns.Log
     if type(L) ~= "table" or type(L.Get) ~= "function" then return {} end
@@ -218,6 +254,8 @@ function P.Export()
     p.loot = tail(g.loot, 300)
     p.xpZones = tail(g.xpZones, 300)
     p.items = items(g.bank)
+    p.achievements = achievements()
+    p.stats = statistics()
     if next(p) == nil then return nil end
     return p
 end
