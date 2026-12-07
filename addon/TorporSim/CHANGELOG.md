@@ -1,5 +1,8 @@
 # TorporSim changelog
 
+## 4.12.0 (2026-12-07)
+- The export carries the game's own calendar (holidays, battleground weekends, Darkmoon Faire, raid resets; never your personal or guild invites) so aggro.torpor.dk can show them.
+
 ## 4.11.0 (2026-12-07)
 - The export also carries your in-game achievements and statistics (creatures killed, deaths, boss kills, quests completed...) when the client has them, so the guild achievements page counts them fresh.
 - Craft queue: queue recipes on aggro.torpor.dk, import the string (/tsim queue), and a panel beside the trade skill window lists them with reagents and a Craft next button. Lines count down as you craft.

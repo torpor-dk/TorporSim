@@ -256,6 +256,8 @@ function P.Export()
     p.items = items(g.bank)
     p.achievements = achievements()
     p.stats = statistics()
+    local cal = ns.Calendar
+    if type(cal) == "table" and cal.Get then local ok, l = pcall(cal.Get); if ok then p.calendar = l end end
     if next(p) == nil then return nil end
     return p
 end
