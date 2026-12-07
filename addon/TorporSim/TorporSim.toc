@@ -2,7 +2,7 @@
 ## Title: TorporSim
 ## Notes: Gear Planner, BiS lists, dungeon tracker and exports for wowsim.torpor.dk; gear upgrades for your level; AH scan, professions, guild roster and Warlords Forever PvP lists for aggro.torpor.dk
 ## Author: TorporSim
-## Version: 4.14.0
+## Version: 4.14.1
 ## X-License: GPL-3.0-or-later
 ## OptionalDeps: OneForAll, TomTom
 ## SavedVariables: TorporSimDB

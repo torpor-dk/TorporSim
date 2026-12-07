@@ -31,7 +31,7 @@ ns.Zones = {
   { id = 33, name = "Stranglethorn Vale", continent = "Eastern Kingdoms", faction = "contested", min = 36, max = 45, forever = false, hubs = { { "Rebel Camp", 30 }, { "Booty Bay", 35 } }, dungeons = { "The Drowned City" } },
   { id = 16591, name = "Riverglades", continent = nil, faction = "contested", min = 38, max = 43, forever = true, hubs = {  }, dungeons = { "Krol'dok Stronghold" } },
   { id = 3, name = "Badlands", continent = "Eastern Kingdoms", faction = "contested", min = 40, max = 44, forever = false, hubs = {  }, dungeons = {  } },
-  { id = 16651, name = "Shen'dralas", continent = nil, faction = "Horde", min = 41, max = 43, forever = true, hubs = {  }, dungeons = {  } },
+  { id = 16651, name = "Shen'dralas", continent = nil, faction = "contested", min = 41, max = 43, forever = true, hubs = {  }, dungeons = {  } },
   { id = 357, name = "Feralas", continent = "Kalimdor", faction = "contested", min = 44, max = 52, forever = false, hubs = { { "Feathermoon Stronghold", 42 } }, dungeons = { "Dire Maul" } },
   { id = 440, name = "Tanaris", continent = "Kalimdor", faction = "contested", min = 46, max = 60, forever = false, hubs = { { "Gadgetzan", 43 } }, dungeons = { "Zul'Farrak" } },
   { id = 47, name = "The Hinterlands", continent = "Eastern Kingdoms", faction = "contested", min = 47, max = 52, forever = false, hubs = { { "Aerie Peak", 43 } }, dungeons = {  } },

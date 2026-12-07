@@ -1,5 +1,8 @@
 # TorporSim changelog
 
+## 4.14.1 (2026-12-07)
+- Shen'dralas is a contested zone (open to Alliance and Horde through the Valley of Bones), no longer listed as Horde: where-to-quest suggests it to Alliance players at levels 41-43.
+
 ## 4.14.0 (2026-12-07)
 - Boss kills are now also kept as lifetime totals per dungeon/raid and boss (never trimmed), sent with the export as killTotals. The guild site's new Dungeon and Raid challenges (kill a named boss, every boss of a dungeon, bosses in The Barrow Deeps / Hyjal Summit / Onyxia's Lair) count from these, so sweats past 200 kills keep counting. The totals start from the kills already logged.
 
