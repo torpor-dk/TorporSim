@@ -21,7 +21,7 @@ jobs:
         include:
           - { os: ubuntu-latest, asset: torporsync-linux-x86_64 }
           - { os: windows-latest, asset: torporsync-windows-x86_64.exe }
-          - { os: macos-14, asset: torporsync-macos-universal }
+          - { os: macos-latest, asset: torporsync-macos-universal }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
