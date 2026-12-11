@@ -18,6 +18,16 @@ if not _G.bit and not pcall(require, "bit") then
 end
 local dir = (debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$")) or "."
 M.addon_dir = dir .. "/../TorporSim"
+-- the aggro-guild checkout whose decoder the cross-checks run, in the order of tools/build-guild-addon.mjs: $AGGRO_DIR (or the older $AGGRO_GUILD),
+-- the sibling of this repo, the owner's home checkout (a worktree has no sibling); the sibling path when none has the decoder (the test then skips)
+function M.aggro_dir()
+    local list = { os.getenv("AGGRO_DIR") or "", os.getenv("AGGRO_GUILD") or "", M.addon_dir .. "/../../../aggro-guild", (os.getenv("HOME") or "") .. "/Documents/ZED/ai-projects/aggro-guild" }
+    for _, d in ipairs(list) do
+        local h = io.open(d .. "/server/providers/addon.js")
+        if h then h:close(); return d end
+    end
+    return list[3]
+end
 
 -- Positions (rowIdx, colIdx) per talent, from docs/shaman-tree.json (Elemental, Enhancement, Restoration).
 local TREE = {
@@ -113,6 +123,12 @@ function M.load(...)
     local ns = {}
     local files = { ... }
     if files[1] ~= "Theme" then table.insert(files, 1, "Theme") end -- every UI file uses ns.Theme (TOC: loaded right after Json)
+    local hasCompat = false
+    for _, f in ipairs(files) do if f == "Compat" then hasCompat = true end end
+    if not hasCompat then table.insert(files, 1, "Compat") end -- ns.Compat: C_* first, classic globals second (TOC: first file)
+    local hasRep = false
+    for _, f in ipairs(files) do if f == "Rep" then hasRep = true end end
+    if not hasRep then table.insert(files, 2, "Rep") end -- ns.Rep: reputation helpers Journal/Chars/Armory share (TOC: before Journal)
     for _, f in ipairs(files) do
         local chunk = assert(loadfile(M.addon_dir .. "/" .. f .. ".lua"))
         chunk("TorporSim", ns)

@@ -57,7 +57,7 @@ end
 local function freeSlots()
     local free, total = 0, 0
     local C = _G.C_Container
-    for bag = 0, tonumber(_G.NUM_BAG_SLOTS) or 4 do
+    for _, bag in ipairs(ns.BagIDs()) do
         local f, n
         if C and type(C.GetContainerNumFreeSlots) == "function" then
             local ok, a = pcall(C.GetContainerNumFreeSlots, bag); f = ok and a or nil

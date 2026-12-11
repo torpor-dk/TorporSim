@@ -45,7 +45,7 @@ local function scan()
     local nslots = (C and C.GetContainerNumSlots) or _G.GetContainerNumSlots
     local getlink = (C and C.GetContainerItemLink) or _G.GetContainerItemLink
     if nslots and getlink then
-        for bag = 0, (_G.NUM_BAG_SLOTS or 4) do
+        for _, bag in ipairs(ns.BagIDs()) do
             local ok, n = pcall(nslots, bag)
             for i = 1, ok and tonumber(n) or 0 do
                 local ok2, l = pcall(getlink, bag, i)
@@ -361,6 +361,8 @@ local function addLines(t, id, noGuard)
     -- "BiS for <spec>" (BiS.lua) and "Gear value +x% (<spec>)" (Level.lua)
     local bis = ns.BiS and ns.BiS.TooltipLine and ns.BiS.TooltipLine(id)
     if bis then t:AddLine(bis, 1, 0.5, 0); any = true end
+    local gs = ns.GearSets and ns.GearSets.TooltipLine and ns.GearSets.TooltipLine(id) -- "Gear set <name>: +x vs <item>" (GearSets.lua)
+    if gs then t:AddLine(gs, 0.4, 0.8, 1); any = true end
     local v, pct = nil, nil
     if ns.Level and ns.Level.ValueLine then v, pct = ns.Level.ValueLine(id) end
     if v then

@@ -93,15 +93,15 @@ end
 
 local function scanBank()
     local by, list = {}, {}
-    for _, bag in ipairs({ -1, 5, 6, 7, 8, 9, 10, 11 }) do
-        for slot = 1, tonumber((call("GetContainerNumSlots", bag))) or 0 do
-            local link = call("GetContainerItemLink", bag, slot)
+    for _, bag in ipairs(ns.BankBagIDs()) do
+        for slot = 1, tonumber((ns.Compat.BagSlots(bag))) or 0 do
+            local link = ns.Compat.BagLink(bag, slot)
             local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
             if id then
-                local _, count = call("GetContainerItemInfo", bag, slot)
+                local count = ns.Compat.BagCount(bag, slot)
                 local r = by[id]
                 if not r then
-                    local nm, _, _, _, _, ty = call("GetItemInfo", id)
+                    local nm, _, _, _, _, ty = ns.Compat.ItemInfo(id)
                     r = { id = id, n = nm or link:match("%[(.-)%]") or "", count = 0, cons = (ty == "Consumable") or nil }
                     by[id] = r
                     list[#list + 1] = r

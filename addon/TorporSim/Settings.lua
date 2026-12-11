@@ -9,7 +9,9 @@ ns.Settings = S
 
 local DEFAULTS = { sessionPanel = false, tips = true, tipsBeyond20 = false, queueAutoShow = true, calendarExport = true,
     exportReminder = true, timerDefault = 30,
-    guildLore = true, guildDrops = true, guildQuests = true, reduceMotion = false, fontScale = 100, johnVoice = false, johnSpeaks = true, johnFont = "normal" }
+    guildLore = true, guildDrops = true, guildQuests = true, reduceMotion = false, fontScale = 100, johnVoice = false, johnSpeaks = true, johnFont = "normal", trail = true, runCard = true, timer = true, toasts = true, levelBurst = true, marketWithAH = true,
+    calendarMonth = false, keepGuildChat = true, priceWindow = 7, flightTimer = true, flightLock = false, flightArrow = true, farmPopup = true, farmTips = true,
+    rollAdvice = true, rollAutoGreed = false, rollAutoPass = false, rollNeedPct = 1 } -- calendarMonth: the guild calendar opens on the month grid (else this week + next)
 local TIMER_MIN, TIMER_MAX = 15, 120
 local JOHN_FONTS = { small = true, normal = true, large = true } -- text size of the John window
 -- label, key for the options panel checkboxes
@@ -19,9 +21,22 @@ local CHECKS = {
     { "calendarExport", "Send the game calendar with the export" }, { "exportReminder", "Remind me when my export is old" },
     { "guildLore", "Guild data: zone lore toast on entering a new zone" }, { "guildDrops", "Guild data: drop rate line on item tooltips" },
     { "guildQuests", "Guild data: quest chain lines on quest tooltips" }, { "reduceMotion", "Reduce motion (no fading toasts)" },
+    { "toasts", "Show notices as toasts (off: chat lines)" }, { "levelBurst", "Golden burst when you level up" },
     { "johnVoice", "Read John's answers aloud (text to speech)" },
     { "johnSpeaks", "John speaks his answers (needs TorporSync voice)" },
+    { "trail", "Record my movement trail in game (uploaded only with \"Upload my trail\")" },
+    { "timer", "Dungeon timer: clock, medal times and boss splits in the tracker" },
+    { "runCard", "End-of-run card with awards and 3D group models" },
+    { "marketWithAH", "Open the market window with the auction house" },
+    { "farmPopup", "Show top farms after a scan" }, { "farmTips", "Farm info on mob tooltips" },
+    { "keepGuildChat", "Keep guild chat history (this computer only, 14 days)" },
+    { "flightTimer", "Flight timer: countdown bar on flight paths" }, { "flightLock", "Lock the flight timer bar in place" },
+    { "flightArrow", "After a flight, point the arrow to the next route step" },
+    { "rollAdvice", "Loot rolls: John's advice beside the roll frame" },
+    { "rollAutoGreed", "Loot rolls: auto greed (or disenchant) on greens that are no upgrade (never BoP)" },
+    { "rollAutoPass", "Loot rolls: auto pass on items you cannot use (never BoP)" },
 }
+local NEED_STEPS = { 0.5, 1, 2, 3, 5 } -- Rolls.lua: John says Need from this gain (% of your gear value)
 local NEWS = { -- ascending: { major*1000+minor, line }
     { 4011, "4.11: craft queue - queue recipes on aggro.torpor.dk and craft them from a panel beside the trade skill window." },
     { 4012, "4.12: calendar export - holidays, battleground weekends and raid resets go to the guild site." },
@@ -59,6 +74,11 @@ function S.Set(key, v)
         for _, p in ipairs({ 90, 100, 115, 130 }) do if math.abs(p - (tonumber(v) or 100)) < math.abs(best - (tonumber(v) or 100)) then best = p end end
         v = best
     elseif key == "johnFont" then v = JOHN_FONTS[v] and v or DEFAULTS.johnFont
+    elseif key == "rollNeedPct" then
+        local best = 1
+        for _, p in ipairs(NEED_STEPS) do if math.abs(p - (tonumber(v) or 1)) < math.abs(best - (tonumber(v) or 1)) then best = p end end
+        v = best
+    elseif key == "priceWindow" then v = ({ [1] = 1, [7] = 7, [14] = 14 })[tonumber(v)] or 7 -- PriceRule's average: 24h / 7d / 14d
     else v = v and true or false end
     db()[key] = v
     return v
@@ -89,6 +109,30 @@ function S.WhatsNew()
     for _, n in ipairs(NEWS) do if n[1] > last and n[1] <= cur then lines[#lines + 1] = n[2] end end
     for i = math.max(1, #lines - 2), #lines do say(lines[i]) end
     if #lines > 0 then say("Type /tsim help for every command.") end
+    return true
+end
+
+-- the one-time "What's new in 4.18" notice: banner then bullets in chat (no window). Once per NEWS_VERSION; /tsim whatsnew shows it again.
+S.NEWS_VERSION = "4.18"
+S.BANNER = "|TInterface\\AddOns\\TorporSim\\Media\\whatsnew_banner.tga:72:144|t"
+S.NEWS_BULLETS = {
+    "Routes and a new arrow: pins for hearth, trainer and dungeon stops",
+    "Guild map: guildmates as class-coloured dots",
+    "Run card and awards after every dungeon",
+    "Dungeon timer with gold, silver and bronze medals",
+    "Hall of fame on the guild site",
+    "Journey: your levels, deaths and boss kills",
+    "Loot browser and dungeon prep in the Dungeons page",
+    "John: upgrades and the route planner",
+}
+function S.ShowNews(force)
+    local d = type(_G.TorporSimDB) == "table" and _G.TorporSimDB or {}
+    _G.TorporSimDB = d
+    if not force and d.newsSeen == S.NEWS_VERSION then return false end
+    d.newsSeen = S.NEWS_VERSION
+    pcall(print, S.BANNER)
+    say("What's new in " .. S.NEWS_VERSION .. ":")
+    for _, b in ipairs(S.NEWS_BULLETS) do pcall(print, "  - " .. b) end
     return true
 end
 
@@ -124,6 +168,7 @@ function S.OnEvent(e)
         S.started = true
         pcall(S.Register)
         S.WhatsNew()
+        S.ShowNews()
         S.ExportReminder()
     elseif e == "PLAYER_REGEN_ENABLED" and S.started then S.ExportReminder() end
 end
@@ -133,12 +178,19 @@ function build()
     if S.panel then return S.panel end
     local CF = _G.CreateFrame
     if type(CF) ~= "function" then return nil end
-    local okf, f = pcall(CF, "Frame", "TorporSimOptionsPanel", _G.UIParent)
-    if not okf or not f then return nil end
-    S.panel, S.boxes = f, {}
+    local okf, outer = pcall(CF, "Frame", "TorporSimOptionsPanel", _G.UIParent)
+    if not okf or not outer then return nil end
+    -- the registered panel scrolls (UI harness 2026-12-11: ~1100 px of boxes ran past the Settings canvas, "Upload my trail" with them);
+    -- the boxes sit on `f`, the scroll child
+    local oks, sf = pcall(CF, "ScrollFrame", "TorporSimOptionsScroll", outer, "UIPanelScrollFrameTemplate")
+    if not oks or not sf then oks, sf = pcall(CF, "ScrollFrame", "TorporSimOptionsScroll", outer) end
+    local f = oks and sf and CF("Frame", nil, sf) or outer
+    S.panel, S.scroll, S.content, S.boxes = outer, oks and sf or nil, f, {}
+    outer.name = "TorporSim"
     pcall(function()
-        f.name = "TorporSim"
-        f:SetSize(380, 40 + #CHECKS * 26 + 110)
+        outer:SetSize(400, 560)
+        if S.scroll then sf:SetPoint("TOPLEFT", 0, -4); sf:SetPoint("BOTTOMRIGHT", -28, 4); sf:SetScrollChild(f) end
+        f:SetSize(380, 40 + #CHECKS * 26 + 166)
         local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
         title:SetPoint("TOPLEFT", 16, -16); title:SetText("TorporSim")
         for i, c in ipairs(CHECKS) do
@@ -166,13 +218,61 @@ function build()
             if ns.John and ns.John.ApplyFont then pcall(ns.John.ApplyFont) end
         end)
         S.fontBtn = fb
-        f.refresh = S.Refresh
-        f:SetScript("OnShow", S.Refresh)
+        local cb = CF("Button", "TorporSimOptClearChat", f, "UIPanelButtonTemplate") -- wipes the kept guild chat (GuildChat.lua)
+        cb:SetSize(130, 22); cb:SetPoint("LEFT", fb, "RIGHT", 8, 0); cb:SetText("Clear chat history")
+        cb:SetScript("OnClick", function() if ns.GuildChat then ns.GuildChat.Clear() end end)
+        local pw = CF("Button", "TorporSimOptPriceWindow", f, "UIPanelButtonTemplate") -- PriceRule.lua: the average for posting prices
+        pw:SetSize(260, 22); pw:SetPoint("TOPLEFT", fb, "BOTTOMLEFT", 0, -6)
+        pw:SetScript("OnClick", function() S.Set("priceWindow", ({ [1] = 7, [7] = 14, [14] = 1 })[S.Get("priceWindow")]); S.Refresh() end)
+        S.windowBtn = pw
+        local rn = CF("Button", "TorporSimOptRollNeed", f, "UIPanelButtonTemplate") -- Rolls.lua: John's Need threshold
+        rn:SetSize(260, 22); rn:SetPoint("TOPLEFT", pw, "BOTTOMLEFT", 0, -6)
+        rn:SetScript("OnClick", function()
+            local cur, nx = S.Get("rollNeedPct"), NEED_STEPS[1]
+            for i, p in ipairs(NEED_STEPS) do if p == cur then nx = NEED_STEPS[i % #NEED_STEPS + 1] end end
+            S.Set("rollNeedPct", nx); S.Refresh()
+        end)
+        S.needBtn = rn
+        -- the main window's scale, 50 % to 150 % in 10 % steps (left click up, right click down; wraps): UI.SetScale saves it
+        local sc = CF("Button", "TorporSimOptScale", f, "UIPanelButtonTemplate")
+        sc:SetSize(80, 22); sc:SetPoint("LEFT", rn, "RIGHT", 6, 0) -- ends at x 366, inside the 380 px panel
+        if sc.RegisterForClicks then pcall(sc.RegisterForClicks, sc, "LeftButtonUp", "RightButtonUp") end
+        sc:SetScript("OnClick", function(_, btn) S.StepScale(btn == "RightButton" and -1 or 1); S.Refresh() end)
+        S.scaleBtn = sc
+        outer.refresh = S.Refresh
+        outer:SetScript("OnShow", S.Refresh)
+        local extra = ns.Crafts and ns.Crafts.SettingsRows and select(2, pcall(ns.Crafts.SettingsRows, f, -50 - #CHECKS * 26 - 140)) -- legacy talent ranks (Crafts.lua)
+        if tonumber(extra) then f:SetHeight(f:GetHeight() + extra) end
+        local gx = ns.GuildPrices and ns.GuildPrices.SettingsRow and select(2, pcall(ns.GuildPrices.SettingsRow, f, -50 - #CHECKS * 26 - 140 - (tonumber(extra) or 0))) -- "Share AH prices with the guild" (consent "prices")
+        if tonumber(gx) then f:SetHeight(f:GetHeight() + gx) end
+        local px = ns.Personal and ns.Personal.SettingsRow and select(2, pcall(ns.Personal.SettingsRow, f, -50 - #CHECKS * 26 - 140 - (tonumber(extra) or 0) - (tonumber(gx) or 0))) -- consent "personal"
+        if tonumber(px) then f:SetHeight(f:GetHeight() + px) end
+        local fx = ns.Consent and ns.Consent.FarmsRow and select(2, pcall(ns.Consent.FarmsRow, f, -50 - #CHECKS * 26 - 140 - (tonumber(extra) or 0) - (tonumber(gx) or 0) - (tonumber(px) or 0))) -- consent "farms"
+        if tonumber(fx) then f:SetHeight(f:GetHeight() + fx) end
+        local wx = ns.Rolls and ns.Rolls.SettingsRow and select(2, pcall(ns.Rolls.SettingsRow, f, -50 - #CHECKS * 26 - 140 - (tonumber(extra) or 0) - (tonumber(gx) or 0) - (tonumber(px) or 0) - (tonumber(fx) or 0))) -- consent "wants"
+        if tonumber(wx) then f:SetHeight(f:GetHeight() + wx) end
     end)
-    return f
+    return outer
 end
 
+-- one 10 % step of the main window's scale (dir 1 up, -1 down), wrapping 150 % <-> 50 % -> the new scale
+function S.StepScale(dir)
+    local U = ns.UI
+    if not (U and U.SetScale) then return nil end
+    local d = type(_G.TorporSimDB) == "table" and type(_G.TorporSimDB.ui) == "table" and _G.TorporSimDB.ui or {}
+    local cur = tonumber(d.scale) or 1
+    local nx = math.floor(cur * 10 + 0.5) / 10 + (dir or 1) * 0.1
+    if nx > U.SCALE_MAX + 0.001 then nx = U.SCALE_MIN elseif nx < U.SCALE_MIN - 0.001 then nx = U.SCALE_MAX end
+    return U.SetScale(nx)
+end
 function S.Refresh()
+    if S.scaleBtn then
+        local d = type(_G.TorporSimDB) == "table" and type(_G.TorporSimDB.ui) == "table" and _G.TorporSimDB.ui or {}
+        pcall(S.scaleBtn.SetText, S.scaleBtn, string.format("Scale %d%%", math.floor((tonumber(d.scale) or 1) * 100 + 0.5)))
+        S.scaleBtn.tooltipText = "Window scale (50 % to 150 %): left click bigger, right click smaller"
+    end
+    if S.windowBtn then local w = S.Get("priceWindow"); pcall(S.windowBtn.SetText, S.windowBtn, "Posting price: average over " .. (w == 1 and "24 hours" or w .. " days")) end
+    if S.needBtn then pcall(S.needBtn.SetText, S.needBtn, string.format("Loot rolls: John says Need from +%s%% gear", tostring(S.Get("rollNeedPct")))) end
     if S.fontBtn then pcall(S.fontBtn.SetText, S.fontBtn, "John window text size: " .. S.Get("johnFont")) end
     for k, cb in pairs(S.boxes or {}) do pcall(cb.SetChecked, cb, S.Get(k)) end
     if S.slider then pcall(S.slider.SetValue, S.slider, S.Get("timerDefault")); if S.paint then pcall(S.paint, S.Get("timerDefault")) end end

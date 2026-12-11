@@ -42,9 +42,9 @@ function F.setup(opts)
     g.IsInInstance = function() return F.instance == true end
     F.combat, F.instance = false, false
     g.StaticPopupDialogs = {}
-    g.StaticPopup_Show = function(which, text) F.popups[#F.popups + 1] = { which = which, text = text, dlg = g.StaticPopupDialogs[which] } end
+    g.StaticPopup_Show = function(which, text) F.popups[#F.popups + 1] = { which = which, text = text, dlg = g.StaticPopupDialogs[which] }; return {} end -- the frame shown
     g.CreateFrame, g.C_Timer = nil, nil
-    local ns = Mock.load("Json", "Import", "Export", "Ed25519", "Crypto", "Codec", "Consent", "Comm", "SiteKey", "Updates", "Relay")
+    local ns = Mock.load("Json", "Import", "Export", "Ed25519", "Crypto", "Codec", "Consent", "Comm", "SiteKey", "Market", "Updates", "Relay")
     ns.Comm.raw = function(text) F.sent[#F.sent + 1] = text; return true end
     ns.Comm.RefreshRoster()
     F.ns = ns

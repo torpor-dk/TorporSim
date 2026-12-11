@@ -148,4 +148,17 @@ function T.test_probe_lists_new_dependencies()
     end
 end
 
+function T.test_net_tip_lines_plain_words()
+    local ns = setup()
+    ns.Comm = { Health = function() return { state = "off", peers = 0, syncers = {}, me = false } end }
+    assert(ns.UI.NetTipLines()[1]:find("/tsim comms net on", 1, true))
+    ns.Comm.Health = function() return { state = "ok", peers = 4, syncers = { "Bob" }, me = false } end
+    ns.Activity = { List = function() return { { line = "Bob \194\183 reached level 32 \194\183 4m" } } end }
+    local l = ns.UI.NetTipLines()
+    assert(l[1]:find("4 guildmates with TorporSim online. TorporSync: via Bob", 1, true), l[1])
+    assert(l[2]:find("Recent guild activity", 1, true) and l[3]:find("reached level 32", 1, true))
+    ns.Comm.Health = function() return { state = "partial", peers = 1, syncers = {}, me = false } end
+    assert(ns.UI.NetTipLines()[1]:find("nobody online", 1, true))
+end
+
 return T

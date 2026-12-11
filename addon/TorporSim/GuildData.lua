@@ -10,7 +10,7 @@ ns.GD = GD
 
 GD.ADDON = "TorporSim_Guild"
 GD.INSTALL = "Install TorporSim_Guild from aggro.torpor.dk (guild members)"
-GD.state = { exp = {}, talentSpec = nil, period = "week", sec = {} }
+GD.state = { exp = {}, talentSpec = nil, period = "week", sec = {}, jf = {} } -- jf: dungeon page filters { q, usable, slot, fav }
 local DAY, WEEK, WEEK0 = 86400, 604800, 1577862000 -- 2020-01-01 07:00 UTC, a Wednesday: the site's week number origin
 local floor, min, max = math.floor, math.min, math.max
 
@@ -270,33 +270,109 @@ function GD.Instances(d, faction)
 end
 local function faction() local f = call("UnitFactionGroup", "player"); return f == "Horde" and "Horde" or "Alliance" end
 GD.Faction = faction
-function GD.DungeonModel(d, level, exp, fac)
+-- Dungeons page: instance list; the opened one gets "Before you go", bosses (killed this lockout = done) with filtered loot, and its quests.
+-- Search (name across all instances, 50 results max) and the favourites view replace the list. Filters live in GD.state.jf.
+function GD.DungeonModel(d, level, exp, fac, class, t)
+    local J = ns.Journal
+    GD.state.jf = GD.state.jf or {}
+    local jf = GD.state.jf
     local list = GD.Instances(d, fac or faction())
     local function mine(i) return level >= lo(i.lv) - 2 and level <= max(hi(i.lv), lo(i.lv)) + 2 end
-    table.sort(list, function(a, b)
-        local ma, mb = mine(a), mine(b)
-        if ma ~= mb then return ma end
+    table.sort(list, function(a, b) -- dungeons by level, then raids (the rows are grouped under level-band headings below)
+        if (a.r and true or false) ~= (b.r and true or false) then return not a.r end
         if lo(a.lv) ~= lo(b.lv) then return lo(a.lv) < lo(b.lv) end
         return a.n < b.n
     end)
     local rows = {}
-    for _, i in ipairs(list) do
-        local open = exp[i.n]
-        rows[#rows + 1] = { k = "inst", key = i.n, name = (open and "- " or "+ ") .. i.n, sub = (i.r and "Raid - " or "") .. (i.loc or ""), val = i.lv ~= "" and ("lvl " .. i.lv) or "", hot = mine(i),
-            tip = { i.n, i.d } }
-        if open then
-            for _, b in ipairs(i.b or {}) do
-                rows[#rows + 1] = { k = "boss", ind = 1, name = b.n, sub = b.lv and ("lvl " .. b.lv) or "", val = #(b.l or {}) .. " items", tip = { b.n, d.lore and d.lore.bosses and d.lore.bosses[b.n] } }
-                for _, l in ipairs(b.l or {}) do
-                    rows[#rows + 1] = { k = "loot", ind = 2, itemId = l.id, name = l.n, sub = l.s, val = l.p and pct(l.p) or "", tip = l.p and { l.n, string.format("Drops %s of loot windows (%d seen)", pct(l.p), l.w or 0) } or nil }
-                end
-            end
-            for _, q in ipairs(i.q or {}) do
-                rows[#rows + 1] = { k = "quest", ind = 1, name = "Quest: " .. q.n, sub = "Start: " .. (q.npc or ""), val = q.lv and ("lvl " .. q.lv) or "", tip = { q.n, q.o, q.z and ("Zone: " .. q.z) or nil } }
+    local head = "Dungeons & raids - click one to open it"
+    local function lootRow(l, ind, sub)
+        local up = J and J.Upgrade(l.id)
+        return { k = "loot", ind = ind, itemId = l.id, name = l.n, star = (J and J.IsFav(l.id)) or nil, up = up,
+            sub = (sub or l.s or "") .. (up and ("  " .. J.UpText(up)) or ""), val = l.p and pct(l.p) or "",
+            tip = l.p and { l.n, string.format("Drops %s of loot windows (%d seen)", pct(l.p), l.w or 0) } or nil }
+    end
+    local f = { q = lc(jf.q), usable = jf.usable, slot = jf.slot, class = class }
+    if J and (jf.fav or f.q ~= "") then -- search / favourites across every instance
+        local ids
+        if jf.fav then ids = {}; for _, id in ipairs(J.FavIds()) do ids[id] = true end end
+        local found = J.Scan(list, f, ids)
+        for _, r in ipairs(found) do rows[#rows + 1] = lootRow({ id = r.id, n = r.name, s = r.slot, p = r.p }, 0, r.inst .. " - " .. r.boss) end
+        if jf.fav and not (f.usable or f.slot or f.q ~= "") then
+            local have = {}
+            for _, r in ipairs(found) do have[r.id] = true end
+            for _, id in ipairs(J.FavIds()) do
+                if not have[id] then rows[#rows + 1] = { k = "loot", itemId = id, name = "item " .. id, star = true, sub = "not in the dungeon data", val = "" } end
             end
         end
+        head = (jf.fav and "Favourites" or ("Search: " .. jf.q)) .. string.format(" - %d item(s)%s", #rows, #found >= 50 and " (first 50)" or "")
+        return { head = head, rows = rows, count = #list, tools = true }
     end
-    return { head = "Dungeons & raids - click one to open it", rows = rows, count = #list }
+    local at = t or now()
+    -- level-band headings ("Levels 10-19 - 5 dungeons", "Raids - 3"), the way the player thinks about where to go next
+    local function band(i) if i.r then return "raid" end; return math.min(60, math.floor(lo(i.lv) / 10) * 10) end
+    local nIn = {}
+    for _, i in ipairs(list) do local b = band(i); nIn[b] = (nIn[b] or 0) + 1 end
+    local cur
+    for _, i in ipairs(list) do
+        local b = band(i)
+        if b ~= cur then
+            cur = b
+            local n = nIn[b]
+            rows[#rows + 1] = { k = "sec", bandHead = true, name = b == "raid" and string.format("Raids - %d", n)
+                or string.format("%s - %d %s", b >= 60 and "Level 60" or string.format("Levels %d-%d", b, b + 9), n, n == 1 and "dungeon" or "dungeons") }
+        end
+        local open = exp[i.n]
+        local qn, qd = #(i.q or {}), 0
+        if J and qn > 0 then for _, q in ipairs(i.q) do if J.QuestStatus(q.id) == "done" then qd = qd + 1 end end end
+        local where = (i.loc or "") .. (qn > 0 and string.format("%s%d/%d quests", (i.loc and i.loc ~= "") and "  -  " or "", qd, qn) or "")
+        rows[#rows + 1] = { k = "inst", key = i.n, name = (open and "- " or "+ ") .. i.n, sub = where, val = i.lv ~= "" and ("lvl " .. i.lv) or "", hot = mine(i),
+            tip = { i.n, i.d } }
+        if open then
+            if J then for _, r in ipairs(J.Prep(i, level)) do rows[#rows + 1] = r end end
+            local from = J and J.Since(i, at)
+            for _, b in ipairs(i.b or {}) do
+                local items = {}
+                for _, l in ipairs(b.l or {}) do
+                    if not J or J.Match(l, f) then items[#items + 1] = l end
+                end
+                rows[#rows + 1] = { k = "boss", ind = 1, name = b.n, sub = b.lv and ("lvl " .. b.lv) or "", val = #items .. " items", done = (J and J.Killed(i.n, b.n, from)) or nil,
+                    tip = { b.n, d.lore and d.lore.bosses and d.lore.bosses[b.n] } }
+                for _, l in ipairs(items) do rows[#rows + 1] = lootRow(l, 2) end
+            end
+            if J then for _, r in ipairs(J.QuestRows(i)) do rows[#rows + 1] = r end end
+        end
+    end
+    -- trophies and run history (RunCard.lua): a short tail under the list, or on top after /tsim trophies | /tsim runs
+    local RC = ns.RunCard
+    if RC and RC.Sections then
+        local focus, extra = GD.state.sec, {}
+        for _, sct in ipairs(RC.Sections()) do
+            local want = focus == (sct.key)
+            if want or (not focus and #sct.rows > 0) then
+                extra[#extra + 1] = { k = "sec", name = sct.title }
+                if sct.shelf and #sct.shelf > 0 and _G.CreateFrame and RC.ShelfRows then -- trophies as icons on shelves (the text list when there are no frames)
+                    for n, r in ipairs(RC.ShelfRows(#sct.shelf)) do
+                        if want or n == 1 then
+                            local items = {}
+                            local got = 0
+                            for i = r[1], r[2] do items[#items + 1] = sct.shelf[i]; if not sct.shelf[i].empty then got = got + 1 end end
+                            extra[#extra + 1] = { k = "shelf", items = items, name = got .. " trophies", sub = "", val = "" }
+                        end
+                    end
+                else
+                    for i, txt in ipairs(sct.rows) do if want or i <= 3 then extra[#extra + 1] = { name = txt, sub = "", val = "" } end end
+                end
+                if #sct.rows == 0 then extra[#extra + 1] = { name = sct.empty or "-", sub = "", val = "" } end
+            end
+        end
+        if focus then
+            table.insert(extra, 1, { k = "sec", name = "Back to the dungeon list", fn = function() GD.state.sec = nil end })
+            for i = #extra, 1, -1 do table.insert(rows, 1, extra[i]) end
+        else
+            for _, r in ipairs(extra) do rows[#rows + 1] = r end
+        end
+    end
+    return { head = head, rows = rows, count = #list, tools = true }
 end
 
 local function myTree(d, class)
@@ -314,9 +390,40 @@ local function mySpec(class)
     local LV = ns.Level
     if LV and LV.SpecName then local ok, n = pcall(LV.SpecName); if ok and type(n) == "string" and n ~= "?" then return lc(n) end end
 end
-local function popRow(b) -- the build summary repeats the points and the tree names the row already shows: keep the counts
+-- a Talents Forever code "shaman/60/<tree1>-<tree2>-<tree3>-<extra>" -> the talent string "<tree1>-<tree2>-<tree3>", or nil
+function GD.CodeTalents(code)
+    local a, b, c = tostring(code or ""):match("^%a+/%d+/([0-5]*)%-([0-5]*)%-([0-5]*)")
+    return a and (a .. "-" .. b .. "-" .. c) or nil
+end
+-- the levelling order { name, n, name, n, ... } from level `from`: steps { name, n, lo, hi } and talent name -> "lvl 10-14, 30"
+function GD.OrderLevels(o, from)
+    local steps, levels, lvl = {}, {}, tonumber(from) or 10
+    for i = 1, #(o or {}), 2 do
+        local name, n = o[i], tonumber(o[i + 1]) or 1
+        local r = n > 1 and string.format("%d-%d", lvl, lvl + n - 1) or tostring(lvl)
+        steps[#steps + 1] = { name = name, n = n, range = r }
+        levels[name] = levels[name] and (levels[name] .. ", " .. r) or ("lvl " .. r)
+        lvl = lvl + n
+    end
+    return steps, levels
+end
+-- the build to draw: the row whose key is `want`, else the row marked `mine` (sim best of your spec), else the first row with a string
+function GD.PickBuild(rows, want)
+    local mine, first
+    for _, r in ipairs(rows) do
+        if r.str then
+            if want and r.key == want then return r end
+            if r.mine and not mine then mine = r end
+            first = first or r
+        end
+    end
+    return mine or first
+end
+local function popRow(b, key) -- the build summary repeats the points and the tree names the row already shows: keep the counts
     local sub = tostring(b.sum or ""):gsub("^[%d/]+%s*%b()[,%s]*", ""):gsub(",?%s*as of .*$", "")
-    return { k = "talent", name = b.n, sub = sub, val = table.concat(b.pts or {}, "/"), tip = { b.n, b.sum, "Code: " .. tostring(b.code) } }
+    local _, levels = GD.OrderLevels(b.o, b.f)
+    return { k = "talent", name = b.n, sub = sub, val = table.concat(b.pts or {}, "/"), tip = { b.n, b.sum, "Code: " .. tostring(b.code), "Click: draw this build" },
+        key = key, str = GD.CodeTalents(b.code), levels = levels }
 end
 function GD.TalentModel(d, class)
     local T = d.talents or {}
@@ -326,8 +433,9 @@ function GD.TalentModel(d, class)
     local rows = { { k = "sec", name = "Sim best (wowsim)" } }
     local order = {}
     for _, e in ipairs(best) do if mine and lc(e.n) == mine then table.insert(order, 1, e) else order[#order + 1] = e end end
-    for _, e in ipairs(order) do
-        rows[#rows + 1] = { k = "talent", name = e.n, sub = e.str, val = table.concat(e.pts or {}, "/"), tip = { e.n .. " " .. table.concat(e.pts or {}, "/"), "Talent string: " .. tostring(e.str), "Best simmed build for this tree" } }
+    for i, e in ipairs(order) do
+        rows[#rows + 1] = { k = "talent", name = e.n, sub = e.str, val = table.concat(e.pts or {}, "/"), tip = { e.n .. " " .. table.concat(e.pts or {}, "/"), "Talent string: " .. tostring(e.str), "Best simmed build for this tree", "Click: draw this build" },
+            key = "best:" .. tostring(e.id or "") .. ":" .. tostring(e.n), str = e.str, mine = i == 1 and mine and lc(e.n) == mine or nil }
     end
     local specs = {}
     for name in pairs(pop or {}) do specs[#specs + 1] = name end
@@ -340,13 +448,11 @@ function GD.TalentModel(d, class)
     end
     GD.state.talentSpec = sel
     rows[#rows + 1] = { k = "sec", name = "Popular build (Talents Forever): " .. tostring(sel), tip = { "Popular builds from Talents Forever", "Your own spec is shown first" } }
-    for _, b in ipairs(sel and pop[sel] or {}) do
-        rows[#rows + 1] = popRow(b)
-        local lvl = tonumber(b.f) or 10
-        for i = 1, #(b.o or {}), 2 do
-            local n = b.o[i + 1]
-            rows[#rows + 1] = { k = "step", ind = 1, name = b.o[i] .. (n > 1 and (" x" .. n) or ""), val = n > 1 and string.format("lvl %d-%d", lvl, lvl + n - 1) or ("lvl " .. lvl) }
-            lvl = lvl + n
+    for i, b in ipairs(sel and pop[sel] or {}) do
+        local key = "pop:" .. tostring(sel) .. ":" .. i
+        rows[#rows + 1] = popRow(b, key)
+        for _, st in ipairs((GD.OrderLevels(b.o, b.f))) do
+            rows[#rows + 1] = { k = "step", ind = 1, name = st.name .. (st.n > 1 and (" x" .. st.n) or ""), val = "lvl " .. st.range, talent = st.name, of = key }
         end
     end
     local others = {}
@@ -354,10 +460,17 @@ function GD.TalentModel(d, class)
     if #others > 0 then rows[#rows + 1] = { k = "sec", name = "Other specs" } end
     for _, n in ipairs(others) do
         rows[#rows + 1] = { k = "sec", ind = 1, name = n }
-        for _, b in ipairs(pop[n]) do local r = popRow(b); r.ind = 1; rows[#rows + 1] = r end
+        for i, b in ipairs(pop[n]) do local r = popRow(b, "pop:" .. n .. ":" .. i); r.ind = 1; rows[#rows + 1] = r end
     end
     local function cycle() local ix = 1; for i, s in ipairs(specs) do if s == sel then ix = i end end; GD.state.talentSpec = specs[ix % #specs + 1] end
-    return { head = "Your class: " .. class:sub(1, 1) .. class:sub(2):lower(), rows = rows, btns = #specs > 1 and { { "Next spec", cycle } } or nil }
+    -- the drawn build: clicking a build row selects it (GuildTabs refreshes after fn)
+    local build = GD.PickBuild(rows, GD.state.talentSel)
+    for _, r in ipairs(rows) do
+        if r.str then local key = r.key; r.fn = function() GD.state.talentSel = key end end
+        r.selected = build and r.key == build.key or nil
+    end
+    local head = "Your class: " .. class:sub(1, 1) .. class:sub(2):lower() .. (build and ("   Showing: " .. build.name) or "")
+    return { head = head, rows = rows, build = build, btns = #specs > 1 and { { "Next spec", cycle } } or nil }
 end
 
 local function sectionFits(id, race, class)
@@ -430,78 +543,317 @@ function GD.LevelModel(d, level, race, class, cursor)
         btns = { { "Back", function() move(-PAGE) end }, { "Next 10", function() move(PAGE) end } } }
 end
 
+-- challenge tiers in page order, each with a one-line hint (the guild's players: sweats, time-poor parents, first timers, dad sweats)
+GD.TIERS = { "Quick", "Steady", "Sweat", "Guild" }
+GD.TIER_HINT = { Quick = "15-30 minutes: one short session does it", Steady = "An evening or two of normal play",
+    Sweat = "A long grind for the sweats", Guild = "Everyone's progress counts together" }
+local CHAL_ICON = { bgWins = "INV_BannerPVP_01", hk = "Ability_DualWield", pvpRank = "INV_BannerPVP_02", exalted = "Spell_Holy_HolyBolt",
+    reputation = "Spell_Holy_HolyBolt", level = "INV_Misc_Book_09", quests = "INV_Misc_Note_01", dungeonQuests = "INV_Misc_Note_01",
+    zoneQuests = "INV_Misc_Note_01", raidBosses = "INV_Misc_Head_Dragon_01", raidClears = "INV_Misc_Head_Dragon_01" }
+-- the icon of a challenge rule: battleground, honor, reputation, quests, raid; any boss/dungeon rule a skull
+function GD.ChalIcon(rule)
+    local t = type(rule) == "table" and rule.type or ""
+    if CHAL_ICON[t] then return CHAL_ICON[t] end
+    if t:find("oss") or t:find("ungeon") or t:find("nstance") then return "INV_Misc_Bone_HumanSkull_01" end
+    return "INV_Misc_QuestionMark"
+end
+-- card rows under section headings: sections in `list` order (unknown ones after, A-Z), each with its hint; open cards first,
+-- done ones last, otherwise the input order
+function GD.CardGroup(cards, field, list, hints)
+    local order, by, rows = {}, {}, {}
+    for i, k in ipairs(list) do order[k] = i end
+    local tiers = {}
+    for i, c in ipairs(cards) do
+        local tier = tostring(c[field] or "Other")
+        if not by[tier] then by[tier] = {}; tiers[#tiers + 1] = tier end
+        c.i = i
+        table.insert(by[tier], c)
+    end
+    table.sort(tiers, function(x, y) return (order[x] or 99) < (order[y] or 99) or ((order[x] or 99) == (order[y] or 99) and x < y) end)
+    for _, tier in ipairs(tiers) do
+        local l = by[tier]
+        table.sort(l, function(x, y) if (x.done and 1 or 0) ~= (y.done and 1 or 0) then return not x.done end return x.i < y.i end)
+        rows[#rows + 1] = { k = "sec", name = tier, sub = hints[tier] }
+        for _, c in ipairs(l) do rows[#rows + 1] = c end
+    end
+    return rows
+end
+function GD.ChalGroup(cards) return GD.CardGroup(cards, "tier", GD.TIERS, GD.TIER_HINT) end
+GD.ACH_CATS = { "Levelling", "Dungeons", "Dungeons & Raids", "Raids", "PvP", "Reputation", "Road to 100%", "Statistics", "Guild life", "Account", "Meta" }
+GD.ACH_HINT = { Levelling = "Character levels", Dungeons = "5-man bosses and full clears", ["Dungeons & Raids"] = "Boss kills anywhere",
+    Raids = "Raid bosses and clears", PvP = "Battlegrounds and honor", Reputation = "Faction standings", ["Road to 100%"] = "Zones and quests done",
+    Statistics = "Lifetime counters", ["Guild life"] = "Things we do together", Account = "Across all your characters", Meta = "Earn other achievements" }
+
 function GD.ChallengeModel(d, kind, t, cur, base)
     local C = ns.Updates and ns.Updates.Challenges and ns.Updates.Challenges(d.chal) or d.chal or {}
     local no = kind == "month" and GD.MonthNo(t) or GD.WeekNo(t)
     local ids = C[kind] and C[kind][no]
     local reset = kind == "month" and GD.MonthEnd(t) or GD.NextReset(t)
-    local rows = {}
-    if type(ids) ~= "table" then return { head = "No challenge data for this period: update TorporSim_Guild from aggro.torpor.dk", rows = rows } end
+    local btns = { { "Week", function() GD.state.period = "week" end }, { "Month", function() GD.state.period = "month" end } }
+    if type(ids) ~= "table" then return { head = "No challenge data for this period: update TorporSim_Guild from aggro.torpor.dk", rows = {}, btns = btns } end
     local b = base and base[kind]
     local baseC = b and b.no == no and GD.Counters(b.e, b.lvl, d.ri) or nil
-    local track
+    -- values the game cannot count come from the site: say when it last synced
+    local U, sync = ns.Updates, nil
+    local last = U and U.Newest and U.Newest() or 0
+    if last > 0 then sync = (_G.date or os.date)("%d %b %H:%M", last) elseif d.meta and d.meta.build then sync = tostring(d.meta.build) end
+    local cards, done, site = {}, 0, 0
     for _, id in ipairs(ids) do
         local c = C.pool and C.pool[id]
         if c then
-            if c.t ~= track then track = c.t; rows[#rows + 1] = { k = "sec", name = track } end
             local have, need
             if baseC then have, need = GD.Have(c.r, cur, baseC, d.ri) end
-            local val, done = "site sync", false
-            if have then done = have >= need; val = string.format("%d/%d", min(have, need), need) end
-            rows[#rows + 1] = { k = "chal", name = c.n, sub = c.d, val = val, done = done,
-                tip = { c.n, c.d, have and nil or "Counted on aggro.torpor.dk (last site sync)" } }
+            local val, isDone, state = "site sync", false, "site"
+            if have then
+                isDone = have >= need; have = min(have, need); val = string.format("%d/%d", have, need)
+                state = isDone and "done" or have > 0 and "active" or "new"
+                if isDone then done = done + 1 end
+            else site = site + 1 end
+            cards[#cards + 1] = { k = "chal", name = c.n, sub = c.d, val = val, done = isDone, have = have, need = need or tonumber(c.r and c.r.n),
+                state = state, tier = c.t, guild = c.t == "Guild", icon = GD.ChalIcon(c.r), sync = not have and sync or nil, p = c.p,
+                tip = { c.n, c.d, have and nil or ("Counted on aggro.torpor.dk" .. (sync and (" (last sync " .. sync .. ")") or "")) } }
         end
     end
     local label = kind == "month" and "This month" or "This week"
-    return { head = string.format("%s - resets in %s", label, GD.Dur(reset - t)), rows = rows,
-        btns = { { kind == "month" and "Show week" or "Show month", function() GD.state.period = kind == "month" and "week" or "month" end } } }
+    return { head = string.format("%s \194\183 resets in %s", label, GD.Dur(reset - t)), rows = GD.ChalGroup(cards), btns = btns, period = kind,
+        sum = string.format("%d of %d done", done, #cards) .. (site > 0 and string.format(" \194\183 %d update from the site", site) or "") }
 end
 
 function GD.AchModel(d, cur)
-    local rows, more = {}, 0
-    local list = {}
+    local list, more = {}, 0
     for _, a in ipairs(d.ach or {}) do
         local have, need = GD.AchHave(a.r, cur)
-        if have then
-            if have < need then list[#list + 1] = { a = a, have = have, need = need, f = have / need } end
-        else more = more + 1 end
+        if have then list[#list + 1] = { a = a, have = min(have, need), need = need, f = have >= need and -1 or have / need } else more = more + 1 end
     end
+    -- closest first, then not started, earned last (f = -1); CardGroup keeps that order inside each category
     table.sort(list, function(x, y) if x.f ~= y.f then return x.f > y.f end; return x.a.id < y.a.id end)
+    local cards, earned, pts = {}, 0, 0
     for i = 1, min(#list, 60) do
         local e = list[i]
-        rows[#rows + 1] = { k = "ach", name = e.a.n, sub = e.a.d, val = string.format("%d/%d", min(e.have, e.need), e.need), tip = { e.a.n, e.a.d, tostring(e.a.p or 0) .. " points - " .. tostring(e.a.c) } }
+        local state = e.f < 0 and "done" or e.have > 0 and "active" or "new"
+        if state == "done" then earned = earned + 1; pts = pts + (tonumber(e.a.p) or 0) end
+        cards[#cards + 1] = { k = "ach", name = e.a.n, sub = e.a.d, val = string.format("%d/%d", e.have, e.need), have = e.have, need = e.need, state = state,
+            done = state == "done", cat = e.a.c, tier = e.a.t, p = e.a.p, tip = { e.a.n, e.a.d, tostring(e.a.p or 0) .. " points - " .. tostring(e.a.c) } }
     end
-    if more > 0 then rows[#rows + 1] = { k = "sec", name = more .. " more are tracked on aggro.torpor.dk" } end
-    return { head = "Next achievements for you (counted in game since TorporSim 4.14)", rows = rows }
+    return { head = "Guild feats you earn by playing: levels and boss kills count here in game", rows = GD.CardGroup(cards, "cat", GD.ACH_CATS, GD.ACH_HINT),
+        sum = string.format("%d of %d earned", earned, #cards) .. (pts > 0 and string.format(" \194\183 %d points", pts) or "")
+            .. (more > 0 and string.format(" \194\183 %d more tracked on aggro.torpor.dk", more) or "") }
+end
+
+---------------------------------------------------------------- calendar: a Monday-first month grid and the events of each local day
+local function ldate(fmt, t) return (_G.date or os.date)(fmt, t) end
+local MONTHS = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
+function GD.DayKey(y, m, d) return y * 10000 + m * 100 + d end
+function GD.KeyOf(t) local p = ldate("*t", t); return GD.DayKey(p.year, p.month, p.day) end
+function GD.MonthShift(y, m, n) local i = y * 12 + (m - 1) + n; return floor(i / 12), i % 12 + 1 end
+function GD.DaysIn(y, m) local ny, nm = GD.MonthShift(y, m, 1); return dfc(ny, nm, 1) - dfc(y, m, 1) end
+function GD.FirstWeekday(y, m) return (dfc(y, m, 1) + 3) % 7 + 1 end -- Mon = 1 .. Sun = 7 (1970-01-01 was a Thursday)
+-- week rows (4-6) of 7 cells from the Monday on or before the 1st to the Sunday on or after the last: { y, m, d, key, inMonth }
+function GD.MonthGrid(y, m)
+    local first, n = GD.FirstWeekday(y, m), GD.DaysIn(y, m)
+    local nrows = math.ceil((first - 1 + n) / 7)
+    local py, pm = GD.MonthShift(y, m, -1)
+    local ny, nm = GD.MonthShift(y, m, 1)
+    local pn, cells = GD.DaysIn(py, pm), {}
+    for i = 1, nrows * 7 do
+        local cy, cm, cd, inside = y, m, i - first + 1, true
+        if cd < 1 then cy, cm, cd, inside = py, pm, pn + cd, false elseif cd > n then cy, cm, cd, inside = ny, nm, cd - n, false end
+        cells[i] = { y = cy, m = cm, d = cd, key = GD.DayKey(cy, cm, cd), inMonth = inside }
+    end
+    return { y = y, m = m, title = MONTHS[m] .. " " .. y, first = first, days = n, rows = nrows, cells = cells }
+end
+-- multi-day events (listed on 2+ days of by) as bars per week row: { { segs = { { ev, c0, c1, lane, head } }, more } }.
+-- A bar wraps at the week edge (a new segment per row); lanes are packed greedily (earliest start, longest first), at most cap per week.
+function GD.WeekLanes(cells, by, cap)
+    local cnt, weeks = {}, {}
+    for _, l in pairs(by) do for _, it in ipairs(l) do cnt[it.ev] = (cnt[it.ev] or 0) + 1 end end
+    for w = 1, floor(#cells / 7) do
+        local segs, seen = {}, {}
+        for col = 1, 7 do
+            for _, it in ipairs(by[cells[(w - 1) * 7 + col].key] or {}) do
+                local e, sg = it.ev, seen[it.ev]
+                if cnt[e] > 1 then
+                    if sg and sg.c1 == col - 1 then sg.c1 = col
+                    elseif not sg then sg = { ev = e, c0 = col, c1 = col, head = it.first }; seen[e] = sg; segs[#segs + 1] = sg end
+                end
+            end
+        end
+        table.sort(segs, function(a, b)
+            if a.c0 ~= b.c0 then return a.c0 < b.c0 end
+            if a.c1 ~= b.c1 then return a.c1 > b.c1 end
+            return tostring(a.ev.title) < tostring(b.ev.title)
+        end)
+        local ends, out, more = {}, {}, 0
+        for _, sg in ipairs(segs) do
+            for l = 1, cap do
+                if (ends[l] or 0) < sg.c0 then ends[l] = sg.c1; sg.lane = l; out[#out + 1] = sg; break end
+            end
+            if not sg.lane then more = more + 1 end
+        end
+        weeks[w] = { segs = out, more = more, lanes = #ends }
+    end
+    return weeks, cnt
+end
+-- bar label: "Call to Arms: Warsong Gulch" -> "CtA: Warsong", "Feast of Winter Veil" -> "Winter Veil"
+function GD.ShortTitle(s)
+    s = tostring(s):gsub("^Call to Arms: ", "CtA: "):gsub("^Feast of ", "")
+    return (s:gsub(" Gulch$", ""):gsub(" Basin$", ""):gsub(" Valley$", ""))
+end
+local function civil(dn) local p = ldate("!*t", dn * DAY); return p.year, p.month, p.day end
+function GD.MondayOf(y, m, d) local dn = dfc(y, m, d); return dn - (dn + 3) % 7 end -- day number (since 1970) of that week's Monday
+-- n week rows from the Monday ws (a day number): same cell shape as MonthGrid, every cell "in" the window; title "7 - 20 Dec 2026"
+function GD.WeekGrid(ws, n)
+    local cells = {}
+    for i = 1, n * 7 do
+        local y, m, d = civil(ws + i - 1)
+        cells[i] = { y = y, m = m, d = d, key = GD.DayKey(y, m, d), inMonth = true }
+    end
+    local a, b = cells[1], cells[#cells]
+    local title
+    if a.y ~= b.y then title = string.format("%d %s %d - %d %s %d", a.d, MONTHS[a.m]:sub(1, 3), a.y, b.d, MONTHS[b.m]:sub(1, 3), b.y)
+    elseif a.m ~= b.m then title = string.format("%d %s - %d %s %d", a.d, MONTHS[a.m]:sub(1, 3), b.d, MONTHS[b.m]:sub(1, 3), b.y)
+    else title = string.format("%d - %d %s %d", a.d, b.d, MONTHS[b.m]:sub(1, 3), b.y) end
+    return { title = title, rows = n, cells = cells, ws = ws }
+end
+-- calendar state { view = "weeks"|"month", y, m (month view), ws (weeks view), sel }: n = 0 jumps to today (selected),
+-- else moves n weeks or n months (selection cleared)
+function GD.CalNav(st, n, t)
+    if n == 0 or not st.y then
+        local p = ldate("*t", t or now())
+        st.y, st.m, st.sel = p.year, p.month, GD.DayKey(p.year, p.month, p.day)
+        st.ws = GD.MondayOf(p.year, p.month, p.day)
+    elseif st.view == "month" then
+        st.y, st.m = GD.MonthShift(st.y, st.m, n); st.sel = nil
+    else
+        st.ws = st.ws + 7 * n; st.sel = nil
+    end
+    return st
+end
+-- the next n events after t (EU resets and the monthly renew left out: the strip has them), soonest first
+function GD.NextUp(events, t, n)
+    local list = {}
+    for _, e in ipairs(events) do if e.start > t and e.kind ~= "reset" and e.kind ~= "renew" then list[#list + 1] = e end end
+    table.sort(list, function(a, b) if a.start ~= b.start then return a.start < b.start end return tostring(a.title) < tostring(b.title) end)
+    local out = {}
+    for i = 1, min(n, #list) do
+        local e = list[i]
+        out[i] = { ev = e, when = ldate(e.allDay and "%a %d %b" or "%a %d %b %H:%M", e.start), left = "in " .. GD.Dur(e.start - t) }
+    end
+    return out
+end
+-- a chip's text: "19:30 Onyxia's Lair" (all-day events: the title only)
+function GD.ChipText(it)
+    local e = it.ev
+    return (e.allDay and "" or ldate("%H:%M", e.start) .. " ") .. tostring(e.title)
+end
+-- events -> { [dayKey] = { { ev, first }, ... } } on the local clock, sorted by start; an event spanning days is listed on each (62 max)
+function GD.ByDay(events)
+    local by = {}
+    for _, e in ipairs(events or {}) do
+        local s = tonumber(e.start)
+        if s then
+            local f, cur, last = max(s, tonumber(e["end"]) or s), s, nil
+            for _ = 1, 64 do
+                local p = ldate("*t", cur)
+                local k = GD.DayKey(p.year, p.month, p.day)
+                if k ~= last then -- a DST day can land twice on one date
+                    by[k] = by[k] or {}
+                    by[k][#by[k] + 1] = { ev = e, first = last == nil }
+                    last = k
+                end
+                cur = cur - (p.hour * 3600 + p.min * 60 + p.sec) + DAY -- next local midnight
+                if cur >= f then break end
+            end
+        end
+    end
+    for _, l in pairs(by) do table.sort(l, function(a, b) if a.ev.start ~= b.ev.start then return a.ev.start < b.ev.start end return tostring(a.ev.title) < tostring(b.ev.title) end) end
+    return by
+end
+GD.CAL_LABEL = { raid = "Raid", guild = "Guild event", pvp = "PvP", holiday = "Holiday", other = "Event", reset = "Raid reset", renew = "Challenges" }
+-- every event between from and to (unix s): EU resets, monthly renew, raid nights, the game calendar (cal) and the site's events (site)
+-- { title, kind = raid|guild|pvp|holiday|other|reset|renew, start, end?, desc?, allDay? }
+function GD.CalEvents(d, from, to, cal, site)
+    local out = {}
+    local function add(e) if e.start <= to and (tonumber(e["end"]) or e.start) >= from then out[#out + 1] = e end end
+    local r = GD.NextReset(from - 1)
+    while r <= to do add({ title = "EU raid reset", kind = "reset", start = r, desc = "Wednesday 07:00 UTC" }); r = r + WEEK end
+    local mo = GD.MonthEnd(from - 1)
+    while mo <= to do add({ title = "Monthly challenges renew", kind = "renew", start = mo, desc = "the 1st, Danish time" }); mo = GD.MonthEnd(mo) end
+    local want = {}
+    for _, k in ipairs(type(d) == "table" and d.meta and type(d.meta.nights) == "table" and d.meta.nights or {}) do want[DOW[k] or 0] = true end
+    if next(want) then
+        local p = ldate("*t", from)
+        local x = from + (12 - p.hour) * 3600 - p.min * 60 - p.sec -- local noon
+        while x <= to do
+            if want[ldate("*t", x).wday] then add({ title = "Raid night", kind = "raid", start = x, allDay = true, desc = "Time by poll: sign up on aggro.torpor.dk" }) end
+            x = x + DAY
+        end
+    end
+    for _, e in ipairs(type(cal) == "table" and cal or {}) do
+        if type(e) == "table" and tonumber(e.start) then
+            add({ title = tostring(e.title), kind = e.kind == "raidreset" and "reset" or GD.CAL_LABEL[e.kind] and e.kind or "other", start = e.start, ["end"] = tonumber(e["end"]), icon = e.icon })
+        end
+    end
+    for _, e in ipairs(type(site) == "table" and site or {}) do
+        local k = tostring(e.kind or ""):lower()
+        add({ title = e.title, kind = k:find("raid", 1, true) and "raid" or k:find("pvp", 1, true) and "pvp" or "guild", start = tonumber(e.start),
+            ["end"] = tonumber(e["end"]), desc = e.desc or e.description or e.text })
+    end
+    return out
+end
+-- time column of one day entry: "20:00", "all day" or "until 13 Dec" on the later days of a long event
+function GD.CalTime(it)
+    local e = it.ev
+    if e.allDay then return "all day" end
+    if not it.first then return "until " .. ldate("%d %b", e["end"] or e.start) end
+    return ldate("%H:%M", e.start)
 end
 
 function GD.CalendarModel(d, t, cal)
-    local reset = GD.NextReset(t)
-    local rows = { { k = "cal", name = "EU raid reset", sub = (_G.date or os.date)("%a %H:%M", reset) .. " local (07:00 UTC)", val = "in " .. GD.Dur(reset - t),
-        tip = { "EU raid reset", "Wednesday 07:00 UTC = " .. (_G.date or os.date)("%a %H:%M", reset) .. " your time" } } }
-    rows[#rows + 1] = { k = "cal", name = "Monthly challenges renew", sub = "the 1st, Danish time", val = "in " .. GD.Dur(GD.MonthEnd(t) - t) }
-    local nights = GD.NextNights(d.meta and d.meta.nights, t, 4)
-    if #nights > 0 then rows[#rows + 1] = { k = "sec", name = "Raid nights (time by poll on the site)" } end
-    for _, n in ipairs(nights) do rows[#rows + 1] = { k = "cal", name = "Raid night", sub = "Check the sign-up on aggro.torpor.dk", val = n.label } end
-    local shown = 0
-    for _, e in ipairs(type(cal) == "table" and cal or {}) do
-        if tonumber(e.start) and e.start >= t - DAY and e.start <= t + 30 * DAY and shown < 8 then
-            if shown == 0 then rows[#rows + 1] = { k = "sec", name = "Game calendar" } end
-            shown = shown + 1
-            rows[#rows + 1] = { k = "cal", name = tostring(e.title), sub = e.kind, val = (_G.date or os.date)("%d %b", e.start) }
-        end
-    end
+    GD.state.cal = GD.state.cal or {}
+    local st = GD.state.cal
+    if not st.view then local S = ns.Settings; st.view = S and S.Get and S.Get("calendarMonth") and "month" or "weeks" end
+    if not st.y then GD.CalNav(st, 0, t) end
+    local g = st.view == "month" and GD.MonthGrid(st.y, st.m) or GD.WeekGrid(st.ws, 2)
+    g.view = st.view
+    local c1, c42 = g.cells[1], g.cells[#g.cells]
+    local from, to = dfc(c1.y, c1.m, c1.d) * DAY - 14 * 3600, (dfc(c42.y, c42.m, c42.d) + 1) * DAY + 14 * 3600
     local U = ns.Updates
-    local site
-    if U and U.CalendarRows then
-        for _, r in ipairs(U.CalendarRows(t)) do
-            rows[#rows + 1] = r
-            if r.k == "sec" and tostring(r.name):find("Guild events", 1, true) then site = true end
-        end
+    local site = U and U.SiteEvents and U.SiteEvents() or {}
+    local by = GD.ByDay(GD.CalEvents(d, from, to, cal, site))
+    local weeks, cnt = GD.WeekLanes(g.cells, by, 3)
+    g.weeks = weeks
+    local today = GD.KeyOf(t)
+    local sel, inGrid = st.sel, false
+    for _, c in ipairs(g.cells) do
+        c.all, c.items = by[c.key] or {}, {} -- items: the one-day events drawn as chips (multi-day ones are week bars)
+        for _, it in ipairs(c.all) do if cnt[it.ev] == 1 then c.items[#c.items + 1] = it end end
+        c.today = c.key == today
+        if c.key == sel then inGrid = true end
     end
+    if not inGrid then sel = st.view == "month" and GD.DayKey(st.y, st.m, 1) or g.cells[1].key; for _, c in ipairs(g.cells) do if c.today then sel = today end end end
+    g.today, g.sel = today, sel
+    -- the short strip: the two countdowns (from now, whatever month is shown)
+    local reset = GD.NextReset(t)
+    g.next = GD.NextUp(GD.CalEvents(d, t, t + 60 * DAY, cal, site), t, 5)
+    local head = string.format("Raid reset %s, in %s  \194\183  Challenges renew in %s", ldate("%a %H:%M", reset), GD.Dur(reset - t), GD.Dur(GD.MonthEnd(t) - t))
+    -- the day popup: the selected day's events only
+    local sy, sm, sd = floor(sel / 10000), floor(sel / 100) % 100, sel % 100
+    local rows = { { k = "sec", name = ldate("!%A %d %B %Y", dfc(sy, sm, sd) * DAY + 12 * 3600) } }
+    for _, it in ipairs(by[sel] or {}) do
+        local e, lab = it.ev, GD.CAL_LABEL[it.ev.kind] or "Event"
+        local tm = GD.CalTime(it)
+        rows[#rows + 1] = { k = "cal", name = tostring(e.title), sub = lab .. (e.desc and (" - " .. tostring(e.desc)) or ""), val = tm, kind = e.kind,
+            tip = { tostring(e.title), lab .. ", " .. tm, e.desc and tostring(e.desc) or nil } }
+    end
+    if #rows == 1 then rows[2] = { k = "cal", name = "Nothing on this day", sub = "" } end
+    -- the "Site" popup: the site's other rows (my sign-ups, orders, news, ladder)
+    local srows = {}
+    for _, r in ipairs(U and U.CalendarRows and U.CalendarRows(t, true) or {}) do srows[#srows + 1] = r end
     -- the builder cannot read the site's events (they live in its database): they come with TorporSync or the signed site updates
-    if not site then rows[#rows + 1] = { k = "sec", name = "Guild events arrive with TorporSync or the next TorporSim_Guild download" } end
-    return { head = "Guild calendar", rows = rows }
+    if #site == 0 then srows[#srows + 1] = { k = "sec", name = "Guild events arrive with TorporSync or the next TorporSim_Guild download" } end
+    if #srows == 0 then srows[1] = { k = "cal", name = "No site news yet", sub = "" } end
+    return { head = head, grid = g, rows = rows, site = srows }
 end
 
 -- model of one page; nil + GD.INSTALL when the data addon is missing
@@ -513,7 +865,7 @@ function GD.Model(key, t)
     local _, class = call("UnitClass", "player")
     local _, race = call("UnitRace", "player")
     class, race = tostring(class or "WARRIOR"), tostring(race or "Human")
-    if key == "dungeons" then return GD.DungeonModel(d, level, GD.state.exp)
+    if key == "dungeons" then return GD.DungeonModel(d, level, GD.state.exp, nil, class, t)
     elseif key == "talents" then return GD.TalentModel(d, class)
     elseif key == "level" then return GD.LevelModel(d, level, race, class)
     elseif key == "challenges" or key == "achievements" then
@@ -526,44 +878,16 @@ function GD.Model(key, t)
 end
 
 ---------------------------------------------------------------- features: item tooltip, quest tooltip, zone lore toast, slash
-local added = setmetatable({}, { __mode = "k" })
-local function addItem(tip, id, guard)
-    if not opt("guildDrops") or not id then return end
-    if guard and added[tip] == id then return end
-    local line = GD.DropLine(id)
-    if not line then return end
-    added[tip] = id
-    tip:AddLine("|cffF0B938TorporSim|r |cff9AA0AD" .. line .. "|r")
-    if tip.Show then tip:Show() end
-end
-GD.AddItemLine = addItem
+-- item tooltips: the one TorporSim block in Tooltip.lua (hooked by Market.lua) carries the drop/source lines
 local hooked
 function GD.HookTooltips()
     if hooked then return end
     hooked = true
     local TDP, E = _G.TooltipDataProcessor, _G.Enum
-    if TDP and TDP.AddTooltipPostCall and E and E.TooltipDataType then
-        pcall(TDP.AddTooltipPostCall, E.TooltipDataType.Item, function(tip, data)
-            pcall(function()
-                if tip ~= _G.GameTooltip and tip ~= _G.ItemRefTooltip then return end
-                local id = data and tonumber(data.id)
-                if not id then local _, link = tip:GetItem(); id = tonumber(tostring(link or ""):match("item:(%d+)")) end
-                addItem(tip, id)
-            end)
+    if TDP and TDP.AddTooltipPostCall and E and E.TooltipDataType and E.TooltipDataType.Quest then
+        pcall(TDP.AddTooltipPostCall, E.TooltipDataType.Quest, function(tip, data)
+            pcall(function() if tip == _G.GameTooltip then GD.AddQuestLines(tip, data and data.id) end end)
         end)
-        if E.TooltipDataType.Quest then
-            pcall(TDP.AddTooltipPostCall, E.TooltipDataType.Quest, function(tip, data)
-                pcall(function() if tip == _G.GameTooltip then GD.AddQuestLines(tip, data and data.id) end end)
-            end)
-        end
-    else
-        for _, name in ipairs({ "GameTooltip", "ItemRefTooltip" }) do
-            local tip = _G[name]
-            if tip and tip.HookScript and (not tip.HasScript or tip:HasScript("OnTooltipSetItem")) then
-                pcall(tip.HookScript, tip, "OnTooltipSetItem", function(t) pcall(function() local _, link = t:GetItem(); addItem(t, tonumber(tostring(link or ""):match("item:(%d+)")), true) end) end)
-                pcall(tip.HookScript, tip, "OnTooltipCleared", function(t) added[t] = nil end)
-            end
-        end
     end
     -- quest log rows (classic quest log and the map quest log): post-hooks only
     for _, fn in ipairs({ "QuestMapLogTitleButton_OnEnter", "QuestLogTitleButton_OnEnter" }) do
@@ -600,11 +924,15 @@ function GD.ZoneToast(zone)
     if n >= 200 then g.zones = {} end
     g.zones[zone] = true
     local T = ns.Theme
-    if T and T.Toast then T.Toast(zone, fit(text, 130), opt("reduceMotion")) end
+    if T and T.Toast then T.Toast(zone, fit(text, 130), opt("reduceMotion"), T.MEDIA .. "page_map.tga") end
     return true
 end
 local pendingZone
 function GD.OnEvent(e)
+    if (e == "PLAYER_ENTERING_WORLD" or e == "PLAYER_REGEN_ENABLED") and ns.Updates and ns.Updates.IngestSync and not (ns.Updates.ingested or inCombat()) then
+        if GD.Installed() then GD.Data() end -- loads TorporSim_Guild (and with it TorporSimSync)
+        pcall(ns.Updates.IngestSync)
+    end
     if e == "PLAYER_ENTERING_WORLD" then
         GD.EnsureBase()
         if opt("guildDrops") or opt("guildQuests") then if GD.Installed() then GD.HookTooltips() end end

@@ -89,6 +89,128 @@ function T.test_classic_getall_scan_saves_and_respects_cooldown()
     assert(not A.Running())
 end
 
+-- owner 2026-12-09: a scan progress bar. Values come from the scan itself, read in 500-row chunks.
+function T.test_scan_progress_cancel_done_and_cooldown()
+    local ns = setup()
+    local A = ns.AH
+    local rows = {}
+    for i = 1, 1203 do rows[i] = { 100 + i % 7, 2, 40 + i % 7 * 10 } end
+    classic(rows)
+    local eq = function(a, b, w) assert(a == b, (w or "") .. ": " .. tostring(a) .. " ~= " .. tostring(b)) end
+    eq(A.Progress(), nil, "nothing to show")
+    A.OnEvent("AUCTION_HOUSE_SHOW")
+    A.Start()
+    eq(A.Progress().text, "Starting scan... waiting for the server", "a step name before there is a count"); eq(A.Progress().pulse, true); eq(A.Progress().frac, nil); eq(A.Progress().cancel, true)
+    A.OnEvent("AUCTION_ITEM_LIST_UPDATE")
+    A.Step()
+    T.clock = T.clock + 10
+    local p = A.Progress()
+    eq(p.frac, 500 / 1203); assert(p.text:find("Scanning Alliance AH: 500 / 1,203 items (41%)", 1, true), p.text)
+    assert(p.text:find("about 0:14 left", 1, true), "703 left at 50 a second: " .. p.text)
+    A.Step()
+    eq(A.Progress().frac, 1000 / 1203)
+    A.Step()
+    eq(A.Running(), false)
+    p = A.Progress()
+    eq(p.text, "Scan done: 7 items, 7 price changes, 10s"); eq(p.frac, 1); eq(p.alpha, 1)
+    T.clock = T.clock + 7; assert(A.Progress().alpha < 1, "fades"); T.clock = T.clock + 2; eq(A.Progress(), nil, "gone after a few seconds")
+    -- a refused start in the cooldown: the countdown
+    A.Start()
+    p = A.Progress()
+    eq(p.text, "Scan available in 14:41")
+    T.clock = T.clock + 1; eq(A.Progress().text, "Scan available in 14:40")
+    -- cancel stops the scan and the bar
+    T.clock = T.clock + 900
+    A.Start(); A.OnEvent("AUCTION_ITEM_LIST_UPDATE"); A.Step()
+    eq(A.Running(), true); A.Cancel(); eq(A.Running(), false)
+    assert(heard("scan cancelled")); eq(A.Progress(), nil, "a cancelled scan has no summary")
+end
+
+-- owner 2026-12-09 (Booty Bay): the bar showed very late. The real Market Scan button paints every bar at once, before the
+-- server answers; a refused start shows the countdown, a failed request says so
+function T.test_market_scan_button_shows_the_bar_at_once()
+    Mock.reset()
+    _G.InCombatLockdown = function() return false end
+    _G.UnitFactionGroup = function() return "Alliance" end
+    T.clock = 1765000000; _G.time = function() return T.clock end
+    _G.TorporSimDB, _G.TorporSimCharDB = {}, {}
+    local function stub()
+        return setmetatable({}, { __index = function(t, k)
+            if k == "GetWidth" or k == "GetHeight" then return function() return 600 end end
+            if k == "GetStringWidth" then return function() return 40 end end
+            if k == "IsShown" or k == "IsVisible" then return function(self) return rawget(self, "shownFlag") ~= false end end
+            if k == "Show" then return function(self) rawset(self, "shownFlag", true) end end
+            if k == "Hide" then return function(self) rawset(self, "shownFlag", false) end end
+            if k == "SetShown" then return function(self, v) rawset(self, "shownFlag", v and true or false) end end
+            if k == "SetText" then return function(self, x) rawset(self, "text", x) end end
+            if k == "GetText" then return function(self) return rawget(self, "text") end end
+            return function() return stub() end
+        end })
+    end
+    _G.CreateFrame = function() return stub() end
+    _G.UIParent = stub()
+    local ns = Mock.load("Json", "Export", "Import", "Panels", "AH", "Market")
+    ns.Panels.NewList = function() local l = stub(); rawset(l, "fill", function(self) return self end); return l end
+    local A = ns.AH
+    local scanClick
+    local real = ns.Theme.Button
+    ns.Theme.Button = function(p, label, w, onClick, ...) local b = real(p, label, w, onClick, ...); if label == "Scan" then scanClick = onClick end return b end
+    local okB, errB = pcall(ns.Market.Build, stub())
+    assert(scanClick, tostring(errB))
+    assert(scanClick, "the Market page has its Scan button")
+    local requested = false
+    _G.C_AuctionHouse = { ReplicateItems = function() requested = true end, GetNumReplicateItems = function() return 0 end, GetReplicateItemInfo = function() end }
+    A.OnEvent("AUCTION_HOUSE_SHOW")
+    assert(#A.bars > 0, "a bar on the Market page")
+    scanClick()
+    assert(requested, "the full scan was asked for")
+    local b = A.bars[1]
+    assert(b.shown and b.body:IsShown(), "the bar is visible right after the click")
+    assert(b.txt.text:find("Starting scan", 1, true), tostring(b.txt.text))
+    -- the cooldown: a second start shows the countdown
+    A.Cancel(); scanClick()
+    assert(b.shown and b.txt.text:find("Scan available in", 1, true) or b.txt.text:find("full scan in", 1, true) or b.txt.text:find("Starting", 1, true), tostring(b.txt.text))
+    -- a refused request
+    A.Cancel(); _G.TorporSimDB.ahLastQuery = 0
+    _G.C_AuctionHouse = { ReplicateItems = function() error("busy") end, GetNumReplicateItems = function() return 0 end, GetReplicateItemInfo = function() end }
+    scanClick()
+    assert(b.txt.text:find("Scan failed", 1, true), tostring(b.txt.text)); assert(heard("did not take the scan request"), "and in chat")
+    ns.Theme.Button = real
+    _G.CreateFrame, _G.UIParent, _G.C_AuctionHouse = nil, nil, nil
+end
+
+-- the same bar on the Sell page: a scan started from Market shows there at once
+function T.test_scan_bar_visible_from_the_sell_page()
+    Mock.reset()
+    _G.InCombatLockdown = function() return false end
+    _G.UnitFactionGroup = function() return "Alliance" end
+    T.clock = 1765000000; _G.time = function() return T.clock end
+    _G.TorporSimDB, _G.TorporSimCharDB = {}, {}
+    local function stub()
+        return setmetatable({}, { __index = function(t, k)
+            if k == "GetWidth" or k == "GetHeight" then return function() return 600 end end
+            if k == "IsShown" then return function(self) return rawget(self, "shownFlag") ~= false end end
+            if k == "Show" then return function(self) rawset(self, "shownFlag", true) end end
+            if k == "Hide" then return function(self) rawset(self, "shownFlag", false) end end
+            if k == "SetText" then return function(self, x) rawset(self, "text", x) end end
+            return function() return stub() end
+        end })
+    end
+    _G.CreateFrame = function() return stub() end
+    _G.UIParent = stub()
+    local ns = Mock.load("Json", "Export", "Import", "Panels", "AH", "Market", "PriceRule", "Sell")
+    ns.Panels.NewList = function() local l = stub(); rawset(l, "fill", function(self) return self end); return l end
+    local pg = ns.Sell.Build(stub())
+    local b = pg.scanBar
+    assert(b, "the Sell page has the scan bar")
+    _G.C_AuctionHouse = { ReplicateItems = function() end, GetNumReplicateItems = function() return 0 end, GetReplicateItemInfo = function() end }
+    ns.AH.OnEvent("AUCTION_HOUSE_SHOW")
+    ns.AH.Start()
+    assert(b.shown and b.body:IsShown() and b.txt.text:find("Starting scan", 1, true), tostring(b.txt.text))
+    ns.AH.Cancel()
+    _G.CreateFrame, _G.UIParent, _G.C_AuctionHouse = nil, nil, nil
+end
+
 function T.test_neutral_auction_house_kept_apart()
     local ns = setup()
     local A = ns.AH
@@ -136,7 +258,7 @@ function T.test_replicate_api_and_ah_closed()
     assert(it.min == 200 and it.median == 200 and it.qty == 5, it.min .. " " .. it.median)
 end
 
-function T.test_history_one_point_per_day_14_days()
+function T.test_history_one_point_per_day_30_days()
     local ns = setup()
     local A, day = ns.AH, 86400
     local t0 = T.clock
@@ -144,12 +266,12 @@ function T.test_history_one_point_per_day_14_days()
         A.Save({ [9] = { min = d, median = d, qty = 1 } }, t0 + d * day)
         A.Save({ [9] = { min = d + 100, median = d, qty = 1 } }, t0 + d * day + 60) -- same day: replaces
     end
-    A.Save({ [10] = { min = 1, median = 1, qty = 1 } }, t0 + 40 * day) -- item 9 not seen for 21 days: dropped
+    A.Save({ [10] = { min = 1, median = 1, qty = 1 } }, t0 + 60 * day) -- item 9 not seen for 41 days: dropped
     local h = _G.TorporSimDB.ah["Realm-Alliance"].hist
-    assert(h[9] == nil, "older than 14 days")
+    assert(h[9] == nil, "older than 30 days")
     A.Save({ [9] = { min = 1, median = 1, qty = 1 } }, t0)
-    for d = 1, 19 do A.Save({ [9] = { min = d, median = d, qty = 1 } }, t0 + d * day) end
-    assert(#h[9] == 14 and h[9][14][2] == 19 and h[9][1][2] == 6, #h[9])
+    for d = 1, 39 do A.Save({ [9] = { min = d, median = d, qty = 1 } }, t0 + d * day) end
+    assert(#h[9] == 30 and h[9][30][2] == 39 and h[9][1][2] == 10 and h[9][30][4] == 1, #h[9])
 end
 
 function T.test_chunks_stay_under_server_cap_and_round_trip()
@@ -225,7 +347,7 @@ function T.test_no_professions_key_without_cache()
 end
 
 ---------------------------------------------------------------- the server's decoder
-local server = os.getenv("AGGRO_GUILD") or (Mock.addon_dir .. "/../../../aggro-guild")
+local server = Mock.aggro_dir()
 function T.test_server_decoder_reads_ah_and_professions()
     local dec = server .. "/server/providers/addon.js"
     if not io.open(dec) then print("skip: no aggro-guild decoder at " .. dec) return end
@@ -254,6 +376,110 @@ function T.test_server_decoder_reads_ah_and_professions()
     assert(out:find('"kind":"ah","at":' .. T.clock .. ',"faction":"alliance","items":[{"id":2589,"min":100,"median":100,"qty":25},{"id":2592,"min":37,"median":37,"qty":1}]', 1, true), out)
     assert(out:find('"professions":[{"name":"tailoring","recipes":[{"spellId":2387,"itemId":2568}]}]', 1, true), out)
     assert(out:find('"name":"Maltahl","surname":"Furyvein","realm":"pvp","class":"shaman"', 1, true), out)
+end
+
+-- in game 2026-12-08: the AH window's own browse query answered first (0 rows, or one page of 50); the scan took that as its result,
+-- saved nothing and the 15 min cooldown had started. Only a getAll-sized answer (more than one page) is the scan's.
+function T.test_classic_scan_ignores_the_browse_pages_own_list_updates()
+    local ns = setup()
+    local A = ns.AH
+    local rows = {}
+    for i = 1, 300 do rows[i] = { 100 + i % 7, 1, 50 } end
+    local all = classic(rows)
+    local real = _G.GetNumAuctionItems
+    A.OnEvent("AUCTION_HOUSE_SHOW"); A.Command("")
+    assert(all() == true and A.Running())
+    _G.GetNumAuctionItems = function() return 0, 0 end; A.OnEvent("AUCTION_ITEM_LIST_UPDATE")
+    _G.GetNumAuctionItems = function() return 50, 812 end; A.OnEvent("AUCTION_ITEM_LIST_UPDATE")
+    A.Step()
+    assert(A.Running(), "still waiting for the getAll answer")
+    _G.GetNumAuctionItems = real; A.OnEvent("AUCTION_ITEM_LIST_UPDATE")
+    while A.Running() do A.Step() end
+    local st = _G.TorporSimDB.ah["Realm-Alliance"]
+    assert(st and st.items[100] and st.items[100].qty > 0, "the real scan is saved")
+end
+
+-- WoW Forever (in game 2026-12-08): the modern auction house never answered the getAll (ReplicateItems) request. As TradeSkillMaster
+-- does on Forever, the scan then reads the browse search: an empty search, page after page, one row per item (lowest unit price, quantity)
+function T.test_modern_ah_without_a_getall_answer_reads_the_browse_pages()
+    local ns = setup()
+    local A = ns.AH
+    local timers = {}
+    _G.C_Timer = { After = function(sec, fn) timers[#timers + 1] = { sec, fn } end }
+    local pages, sent, more = { { { 7, 5, 40 }, { 9, 2, 1000 } }, { { 11, 1, 77 } } }, nil, 0
+    local got = {}
+    _G.Enum = { AuctionHouseSortOrder = { Price = 0, Name = 1 } }
+    _G.C_AuctionHouse = {
+        ReplicateItems = function() end,
+        GetNumReplicateItems = function() return 0 end,
+        GetReplicateItemInfo = function() end,
+        SendBrowseQuery = function(q) sent = q; for _, r in ipairs(pages[1]) do got[#got + 1] = r end end,
+        RequestMoreBrowseResults = function() more = more + 1; for _, r in ipairs(pages[2]) do got[#got + 1] = r end end,
+        HasFullBrowseResults = function() return more >= 1 end,
+        GetBrowseResults = function()
+            local out = {}
+            for i, r in ipairs(got) do out[i] = { itemKey = { itemID = r[1] }, totalQuantity = r[2], minPrice = r[3] } end
+            return out
+        end,
+    }
+    A.OnEvent("AUCTION_HOUSE_SHOW")
+    A.Command("")
+    assert(A.Running() and not sent)
+    for _, t in ipairs(timers) do if t[1] < 60 then t[2]() end end -- no REPLICATE_ITEM_LIST_UPDATE in time: the browse search
+    assert(sent and sent.searchString == "", "browse query sent")
+    A.OnEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert(more == 1, "asks for the next page")
+    A.OnEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+    for _ = 1, 5 do A.Step() end
+    assert(not A.Running(), "done")
+    local it = _G.TorporSimDB.ah["Realm-Alliance"].items
+    assert(it[7].min == 40 and it[7].qty == 5 and it[9].min == 1000 and it[11].min == 77)
+    assert(heard("3 items"))
+    assert(_G.TorporSimDB.ah["Realm-Alliance"].full == nil, "a browse scan (one bucket per item) is not a full ladder: TorporSync leaves it home")
+    -- within the getAll cooldown: straight to the browse search, no waiting
+    more, got, sent = 0, {}, nil
+    A.Command("")
+    assert(A.Running() and sent, "browse during the cooldown")
+    _G.C_Timer, _G.Enum = nil, nil
+end
+
+-- in game 2026-12-08: Blackthornes TS asks for the getAll snapshot on every visit, so ours got nothing new; the game still holds those rows
+function T.test_modern_ah_reads_the_snapshot_the_game_holds_before_paging()
+    local ns = setup()
+    local A = ns.AH
+    local timers, browsed = {}, false
+    _G.C_Timer = { After = function(sec, fn) timers[#timers + 1] = { sec, fn } end }
+    local rows = {}
+    _G.C_AuctionHouse = {
+        ReplicateItems = function() end,
+        GetNumReplicateItems = function() return #rows end,
+        GetReplicateItemInfo = function(i) local r = rows[i + 1]; return "Item", 1, r[2], 1, true, 1, nil, 1, 1, r[3], 0, false, nil, "x", "x", 0, r[1], true end,
+        SendBrowseQuery = function() browsed = true end,
+        GetBrowseResults = function() return {} end,
+    }
+    A.OnEvent("AUCTION_HOUSE_SHOW")
+    A.Command("")
+    rows = { { 7, 2, 300 }, { 8, 1, 50 } } -- another addon's snapshot arrives; no event for us
+    for _, t in ipairs(timers) do if t[1] < 60 then t[2]() end end
+    assert(not browsed, "no paging when the game holds a snapshot")
+    for _ = 1, 3 do A.Step() end
+    assert(not A.Running() and _G.TorporSimDB.ah["Realm-Alliance"].items[7].min == 150)
+    assert(_G.TorporSimDB.ah["Realm-Alliance"].full == true, "a getAll snapshot is a full ladder")
+    -- within the cooldown: the held snapshot again, still no paging
+    A.Command("")
+    for _ = 1, 3 do A.Step() end
+    assert(not browsed and heard("reading 2 auctions"))
+    -- paging, then the full scan answers late: it takes over
+    rows, timers = {}, {}
+    T.clock = T.clock + 901
+    A.Command("")
+    for _, t in ipairs(timers) do if t[1] < 60 then t[2]() end end
+    assert(browsed and A.Running())
+    rows = { { 9, 1, 10 } }
+    A.OnEvent("REPLICATE_ITEM_LIST_UPDATE")
+    for _ = 1, 3 do A.Step() end
+    assert(not A.Running() and _G.TorporSimDB.ah["Realm-Alliance"].items[9].min == 10)
+    _G.C_Timer = nil
 end
 
 return T

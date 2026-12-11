@@ -21,7 +21,21 @@ OneForAll by Smoergi (GPL-3.0-or-later) - Data.lua, Attune.lua
     Lines OneForAll marks as taken from the addon "Dungeon Journal" (licence not stated) are skipped.
   - Attune.lua (copied by hand): the quest ids, quest names and key item ids of the attunement and key chains from
     Data/RaidAttunements.lua, Data/DungeonKeys.lua, Data/Dungeons/*.lua and Data/QuestPins.lua.
-  Not used: OneForAll's code, art, textures, maps (Forever Simple World Map, All Rights Reserved) and texts.
+  - Favor.lua and Books.lua read (through the guild data addon TorporSim_Guild, built by tools/build-favor-pack.mjs, owner
+    approved 2026-12-09): Data/FavorCrates.lua (Merchant's Favor per Waylaid Crate and the bundles that fill it),
+    Data/Professions/*.lua (which recipes are sold for Merchant's Favor; OneForAll's extract of ProfessionDB / LibProfessionDB
+    by Pimptasty, MIT License, Copyright (c) 2026 Pimptasty) and Data.lua FLT.BOOKS (the 40 Library Books: item, turn-in
+    quest, set, zone, coordinates, notes).
+  - Guild data (TorporSim_Guild, built by tools/build-guild-addon.mjs from tools/build-ofa-pack.mjs; owner OK 2026-12-09):
+    the dungeon key chains of Data/DungeonKeys.lua (key items, the dungeons they open, steps with their quest, objective,
+    pick-up and turn-in lines and summary), the boss and trash drop chances of Data/DungeonDropChance.lua (Classic chances
+    via foreverchanges.pro, Forever-measured ones from Wowhead Forever boss pages) and the checked quest start points of
+    Map.lua's QUEST_START_MAPS. Data only; none of OneForAll's Lua structure is copied.
+  - Disenchant.lua (written by hand, 2026-12-09): what disenchanting gives by quality, item level and armor / weapon, with chances
+    and counts, from Data/Disenchant.lua (OneForAll's own estimate from the Classic chances). The item-level brackets match
+    the WoW Forever client's ItemDisenchantLoot table (wago.tools, build 1.60.1.71309).
+  Not used: OneForAll's code, art, textures, maps (Data/DungeonMaps.lua and Assets/Maps: Forever Simple World Map, used by
+  OneForAll under a private agreement) and other texts.
   OneForAll's quest data is generated from QuestieDB Forever, derived from Questie (https://github.com/Questie/questiedb,
   https://github.com/Questie/Questie), GNU General Public License v3.0. Its dungeon facts (boss names, npc ids, loot) come
   from Wowhead Forever, wowtbc.gg, foreverchanges.pro and the WoW Forever client (see OneForAll's DUNGEON_DATA_SOURCES.txt).
@@ -38,6 +52,8 @@ QuestieDB (GPL-3.0) - Zones.lua
   levels), Forever zones, quest -> zone and dungeon -> zone: QuestieDB (GPL-3.0; https://github.com/Questie/QuestieDB), read
   from the installed addon. Names, continents, factions and Alliance hubs of the classic zones are game facts. Where.lua's
   zone ranking is a port of the site's own whereToQuest (site/guild/zones.js).
+  Way.lua's W.FM (each zone's Alliance flight master and its position, for "Add to plan" travel) comes from the guild's
+  travel pack (aggro-guild/server/data/ai-packs/travel.json), generated from QuestieDB, GPL-3.0.
 
 Cinzel (SIL Open Font License 1.1) - Fonts/Cinzel-Bold.ttf
   Copyright 2020 The Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel). From the google/fonts repository
@@ -119,6 +135,14 @@ Olympus Guild addon (MIT) - Codec.lua, Comm.lua, Consent.lua, Ed25519.lua, Crypt
   FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
   WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+ForeverJournal (MIT; author Ugge Zen, v2.7.0) - Journey.lua reads its FJ_Char.events (read-only, data import only) for the guild site journey; no ForeverJournal code is copied.
 TweetNaCl (public domain; Bernstein, van Gastel, Janssen, Lange, Schwabe, Smetsers) - the curve arithmetic ported in Ed25519.lua.
 RFC 8032 (Ed25519), RFC 8439 (ChaCha20), RFC 2104 / FIPS 198-1 (HMAC), FIPS 180-4 (SHA-2): Crypto.lua and Ed25519.lua follow these
 specifications; their test vectors are in tests/crypto_test.lua.
+
+Crafts.lua (Crafts and Prof. levelling pages)
+  Written by the TorporSim authors. The page layout follows ideas from Forever Craft Assistant (CurseForge project 1788158,
+  MIT License per its CurseForge page); no code, text, data or art of it is copied. Recipe, rank-fee and trainer data is not in
+  this addon: it comes from the guild-only TorporSim_Guild (Crafts.lua there), built by tools/build-guild-addon.mjs from
+  OneForAll by Smoergi (GPL-3.0-or-later), WhatsTraining by Sveng (MIT) and CMaNGOS classic-db (GPL-3.0; only which reagents a
+  vendor sells). Legacy talent names and per-rank values are game facts; the C_Traits reading is our own code.

@@ -26,6 +26,10 @@ pub struct State {
     pub voice_used: Vec<u8>, // voice slots handed out this session (never written twice)
     #[serde(default)]
     pub asks: Vec<Ask>, // questions of this session waiting for their answer
+    #[serde(default)]
+    pub price_marks: std::collections::HashMap<String, crate::prices::Mark>, // prices.rs: per "<SavedVariables path>|<realm>|<AH>" what went up, "forgot|<src>" = forgotten after a withdrawal
+    #[serde(default)]
+    pub farm_sent: std::collections::HashMap<String, u64>, // farms.rs: per SavedVariables path the hash of the loot snapshot that went up, "forgot|<src>" = forgotten after a withdrawal
 }
 
 /// Read schedule of one question (from its strip): the addon reads slot `ib` at game time `ts` + reads[0] s, and so on.

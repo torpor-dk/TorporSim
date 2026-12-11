@@ -33,8 +33,36 @@ local SOURCES = {
         recipe = "GetCraftRecipeLink", item = "GetCraftItemLink" },
 }
 
--- -> {name, skill, max, recipes = {{spellId, itemId}}} of the open window, or nil (no window, a linked one, no skill rank)
+-- Forever's profession window (C_TradeSkillUI, retail style; owner 2026-12-08: the GetTradeSkill* calls read nothing there, so no recipe
+-- was ever saved). Learned recipes only: recipe id = the recipe spell, the created item from the recipe link or the schematic.
+-- -> the same shape as P.Read, false when the window is not ready (linked, guild, NPC, data changing), nil without the API
+function P.ReadUI()
+    local C = _G.C_TradeSkillUI
+    if type(C) ~= "table" or type(C.GetAllRecipeIDs) ~= "function" or type(C.GetRecipeInfo) ~= "function" then return nil end
+    if C.IsTradeSkillReady and not pc(C.IsTradeSkillReady) then return false end
+    if pc(C.IsTradeSkillLinked) or pc(C.IsTradeSkillGuild) or pc(C.IsNPCCrafting) or pc(C.IsDataSourceChanging) then return false end
+    local info = pc(C.GetBaseProfessionInfo)
+    if type(info) ~= "table" then return false end
+    local name = (Safe(info.parentProfessionID) or 0) > 0 and info.parentProfessionName or info.professionName
+    local rank, max = Safe(info.skillLevel), Safe(info.maxSkillLevel)
+    if type(name) ~= "string" or name == "" or not rank or rank <= 0 then return false end
+    local ids = pc(C.GetAllRecipeIDs)
+    local recipes = {}
+    for i = 1, math.min(type(ids) == "table" and #ids or 0, MAX_ROWS) do
+        local id = Safe(ids[i])
+        local ri = id and pc(C.GetRecipeInfo, id)
+        if type(ri) == "table" and ri.learned and not ri.isRecraft and not ri.isDummyRecipe then
+            local item = link(pc(C.GetRecipeItemLink, id), "item")
+            if not item then local sc = pc(C.GetRecipeSchematic, id, false); item = type(sc) == "table" and Safe(sc.outputItemID) or nil end
+            recipes[#recipes + 1] = { spellId = id, itemId = item and item > 0 and item or nil, name = type(ri.name) == "string" and ri.name or nil }
+        end
+    end
+    return { name = name, skill = rank, max = max, recipes = recipes }
+end
+
+-- -> {name, skill, max, recipes = {{spellId, itemId, name}}} of the open window, or nil (no window, a linked one, no skill rank)
 function P.Read(kind)
+    if kind == "trade" then local u = P.ReadUI(); if u ~= nil then return u or nil end end
     local s = SOURCES[kind]
     if not s or pc(_G.IsTradeSkillLinked) then return nil end
     local name, rank, max
@@ -47,11 +75,12 @@ function P.Read(kind)
     local recipes = {}
     local n = math.min(Safe((pc(_G[s.num]))) or 0, MAX_ROWS)
     for i = 1, n do
+        local rname = pc(_G[s.info], i)
         local t = select(s.typeAt, pc(_G[s.info], i))
         if t ~= "header" and t ~= "subheader" then
             local r, it = pc(_G[s.recipe], i), pc(_G[s.item], i)
             local sp, item = spellOf(r) or spellOf(it), link(it, "item") or link(r, "item")
-            if sp or item then recipes[#recipes + 1] = { spellId = sp, itemId = item } end
+            if sp or item then recipes[#recipes + 1] = { spellId = sp, itemId = item, name = type(rname) == "string" and rname or nil } end
         end
     end
     return { name = name, skill = rank, max = max, recipes = recipes }
@@ -66,7 +95,7 @@ function P.Save(p)
     local list, seen = {}, {}
     local function add(r)
         if type(r) == "table" and #list < MAX_RECIPES and (r.spellId or r.itemId) and not seen[key(r)] then
-            seen[key(r)] = true; list[#list + 1] = { spellId = r.spellId, itemId = r.itemId }
+            seen[key(r)] = true; list[#list + 1] = { spellId = r.spellId, itemId = r.itemId, name = type(r.name) == "string" and r.name or nil }
         end
     end
     for _, r in ipairs(p.recipes) do add(r) end
@@ -79,10 +108,10 @@ end
 
 -- names of the character's current skill lines, or nil when the client cannot tell (then nothing is filtered)
 local function current()
-    local n = Safe((pc(_G.GetNumSkillLines))) or 0
-    if n <= 0 then return nil end
+    local list = ns.Compat and ns.Compat.Professions() or {}
+    if #list == 0 then return nil end
     local have = {}
-    for i = 1, math.min(n, 100) do local name = pc(_G.GetSkillLineInfo, i); if type(name) == "string" then have[name] = true end end
+    for _, p in ipairs(list) do have[p.name] = true end
     return have
 end
 
@@ -106,7 +135,8 @@ function P.Scan(kind) if not inCombat() then return P.Save(P.Read(kind)) end end
 
 if _G.CreateFrame then
     local f, due = _G.CreateFrame("Frame"), {}
-    local KIND = { TRADE_SKILL_SHOW = "trade", TRADE_SKILL_UPDATE = "trade", CRAFT_SHOW = "craft", CRAFT_UPDATE = "craft" }
+    local KIND = { TRADE_SKILL_SHOW = "trade", TRADE_SKILL_UPDATE = "trade", CRAFT_SHOW = "craft", CRAFT_UPDATE = "craft",
+        TRADE_SKILL_LIST_UPDATE = "trade", TRADE_SKILL_DATA_SOURCE_CHANGED = "trade" } -- the last two: Forever's C_TradeSkillUI window
     for e in pairs(KIND) do pcall(f.RegisterEvent, f, e) end -- an event the client does not know raises
     -- one read a second after the first show/update event (the list fills over a few events)
     f:SetScript("OnEvent", Guard("Professions.OnEvent", function(_, e)

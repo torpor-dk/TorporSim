@@ -75,7 +75,8 @@ end
 function Json.number(v)
     v = tonumber(v)
     if not v or v ~= v or v == math.huge or v == -math.huge then return "null" end
-    if v == math.floor(v) and math.abs(v) < 1e15 then return string.format("%d", v) end
+    -- %.0f, not %d: WoW's %d errors past 2^31 ("integer overflow attempting to store")
+    if v == math.floor(v) and math.abs(v) < 1e15 then return string.format("%.0f", v) end
     local s = string.format("%.4f", v):gsub("0+$", ""):gsub("%.$", "")
     return s
 end

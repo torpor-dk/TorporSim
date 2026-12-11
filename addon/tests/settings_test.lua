@@ -144,7 +144,6 @@ function T.test_login_registers_interface_options()
     _G.CreateFrame, _G.InterfaceOptions_AddCategory = nil, nil
 end
 
-for k, f in pairs(T) do T[k] = function() local ok, e = pcall(f); _G.print = realprint; if not ok then error(e, 0) end end end
 function T.test_john_speaks_is_an_explicit_default_on_option()
     setup({ "Settings" })
     local S = _G.TorporSim.Settings
@@ -152,4 +151,17 @@ function T.test_john_speaks_is_an_explicit_default_on_option()
     S.Set("johnSpeaks", false); assert(S.Get("johnSpeaks") == false)
 end
 
+function T.test_whatsnew_banner_shows_once_per_version()
+    setup()
+    local S = _G.TorporSim.Settings
+    assert(S.ShowNews() == true)
+    local j = joined()
+    assert(j:find("whatsnew_banner.tga", 1, true) and j:find("What's new in 4.18", 1, true))
+    assert(#S.NEWS_BULLETS >= 6 and #S.NEWS_BULLETS <= 8)
+    said = {}
+    assert(S.ShowNews() == false and #said == 0, "second time: silent")
+    assert(S.ShowNews(true) == true and #said > 0, "/tsim whatsnew reopens it")
+end
+
+for k, f in pairs(T) do T[k] = function() local ok, e = pcall(f); _G.print = realprint; if not ok then error(e, 0) end end end
 return T

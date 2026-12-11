@@ -7,6 +7,7 @@ for l in p:lines() do files[#files + 1] = l end
 p:close()
 table.sort(files)
 
+local print = print -- keep the real print: fixtures replace _G.print
 local pass, fail = 0, 0
 for _, f in ipairs(files) do
     local before = {}

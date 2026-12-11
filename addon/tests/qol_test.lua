@@ -34,7 +34,7 @@ local function setup(o)
     local gear = o.gear or { [10] = 500 }
     _G.GetInventoryItemLink = function(_, s) local id = gear[s]; return id and ("|Hitem:" .. id .. ":0:0:0:0:0:0:0:60|h[x]|h") end
     local ns = {}
-    for _, f in ipairs({ "Json", "Theme", "Export", "Track", "Import", "Wanted", "UI", "Panels", "Data" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
+    for _, f in ipairs({ "Compat", "Json", "Theme", "Export", "Track", "Import", "Wanted", "UI", "Panels", "Data" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
     ns.ItemData = o.data or { "500;hands;10;leather;;agi=5;Quest: Old", "501;hands;15;leather;;agi=9;The Deadmines - Rhahk'Zor",
         "502;head;15;cloth;;int=9;The Deadmines - Rhahk'Zor", "503;chest;15;leather;;agi=20;The Deadmines - Edwin VanCleef",
         "504;feet;15;leather;;sta=1;The Deadmines - Edwin VanCleef", "505;hands;15;plate;;str=50;Quest: Plate" }
@@ -175,9 +175,9 @@ function T.test_run_card_content_and_recap()
     assert(#rec.ups == 1 and rec.ups[1].who == "Bob" and rec.ups[1].pct > 0)
     assert(#rec.miss == 1 and rec.miss[1] == 502)
     local lines = TR.CardLines(rec)
-    assert(lines[1][1] == "The Deadmines  6:35  2/2" and lines[2][1] == "Cleared", lines[1][1])
-    assert(lines[3][1] == "Upgrades for you" and lines[4][1]:find("[Vest]", 1, true) and lines[4][1]:find("Bob", 1, true))
-    assert(lines[5][1]:find("^Still missing here: "), lines[5][1])
+    assert(lines[1][1] == "The Deadmines  6:35  2/2" and lines[2][1]:find("^6:35") and lines[3][1] == "Cleared", lines[1][1])
+    assert(lines[4][1] == "Upgrades for you" and lines[5][1]:find("[Vest]", 1, true) and lines[5][1]:find("Bob", 1, true))
+    assert(lines[6][1]:find("^Still missing here: "), lines[6][1])
     local recap = TR.Recap(rec)
     assert(recap == "TorporSim: The Deadmines 6:35, 2/2 bosses. Upgrades: |cff1eff00|Hitem:503::::::::20|h[Vest]|h|r (Bob)", recap)
     -- the button only fills the chat box
@@ -218,7 +218,8 @@ function T.test_run_card_on_leaving_corpse_runs_and_keeps_ten()
     assert(#TorporSimCharDB.runs == 10 and TorporSimCharDB.runs[1].t0 == t, #TorporSimCharDB.runs)
     -- /tsim run 2 shows an older card
     ns.UI.Slash("run 2")
-    assert(TR.CardLines(TorporSimCharDB.runs[2])[1][1] == TR.card.lines[1].text)
+    local l1 = TR.CardLines(TorporSimCharDB.runs[2])[1]
+    assert((l1[6] or l1[1]) == TR.card.lines[1].text, tostring(TR.card.lines[1].text))
     _G.UnitIsDeadOrGhost = nil
 end
 

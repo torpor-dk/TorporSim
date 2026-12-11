@@ -33,7 +33,7 @@ local function setup()
     end
     _G.UIParent, _G.Minimap, _G.UISpecialFrames, _G.SlashCmdList = newFrame(), nil, {}, {}
     local ns = {}
-    for _, f in ipairs({ "Json", "Theme", "Export", "Track", "Import", "Wanted", "UI", "Panels", "Data", "Level", "Raid", "BiS", "Tracker", "Chars",
+    for _, f in ipairs({ "Compat", "Json", "Theme", "Export", "Track", "Import", "Wanted", "UI", "Panels", "Data", "Level", "Raid", "BiS", "Tracker", "Chars",
         "Talents", "Attune", "Orders", "Zones", "Where", "GuildData", "GuildTabs" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
     _G.TorporSim = ns
     return ns
@@ -58,14 +58,17 @@ end
 function T.test_every_nav_label_fits_the_list()
     local ns = setup()
     local U = ns.UI
-    U.Open("io")
     local N, seen = U.NAV_CHARS, 0
-    for i = 1, 40 do
-        local b = _G["TorporSimFrameTab" .. i]
-        if b and b.shown and b.label then
-            seen = seen + 1
-            local room = (b.count.text ~= "" and N.counted or N.plain)
-            assert(#b.label.text <= room, b.label.text .. " (" .. #b.label.text .. " > " .. room .. ")")
+    for _, g in ipairs(U.GROUPS) do -- the sub-menu shows one top tab's pages at a time
+        local keys = U.GroupKeys(g.id)
+        if keys[1] then U.Open(keys[1]) end
+        for i = 1, 40 do
+            local b = _G["TorporSimFrameTab" .. i]
+            if b and b.shown and b.label then
+                seen = seen + 1
+                local room = (b.count.text ~= "" and N.counted or N.plain)
+                assert(#b.label.text <= room, b.label.text .. " (" .. #b.label.text .. " > " .. room .. ")")
+            end
         end
     end
     assert(seen > 10, "labels checked: " .. seen)
@@ -92,6 +95,24 @@ function T.test_sim_plan_gain_is_short_and_full_text_in_tooltip()
     local all = table.concat(lines, "|")
     assert(all:find("Now: Item name 11", 1, true) and all:find("not in top list", 1, true), all)
     _G.GameTooltip, _G.GetItemInfo = nil, nil
+end
+
+-- 4.18 layout (owner, 2026-12-08: OneForAll-style): top tabs group the pages; the sub-menu shows only the open tab's pages;
+-- a top tab reopens the page last used in it; every page belongs to exactly one top tab
+function T.test_top_tabs_group_the_pages()
+    local ns = setup()
+    local U = ns.UI
+    local all, seen = U.TabKeys(), {}
+    for _, g in ipairs(U.GROUPS) do for _, k in ipairs(U.GroupKeys(g.id)) do assert(not seen[k], k .. " in two top tabs"); seen[k] = true end end
+    for _, k in ipairs(all) do assert(seen[k], k .. " in no top tab") end
+    assert(U.GroupOf("gdungeons") == "dungeons" and U.GroupOf("io") == "more" and U.GroupOf("some_new_page") == "more")
+    U.Open("bis")
+    local shown = {}
+    for i = 1, 40 do local b = _G["TorporSimFrameTab" .. i]; if b and b.shown and b.key then shown[#shown + 1] = b.key end end
+    for _, k in ipairs(shown) do assert(U.GroupOf(k) == "gear", "sub-menu shows " .. k .. " under Gear") end
+    assert(#shown == #U.GroupKeys("gear"))
+    U.Open("gdungeons"); U.Open("where")
+    assert(TorporSimCharDB.groupTab.gear == "bis" and TorporSimCharDB.groupTab.dungeons == "gdungeons", "last page per top tab is kept")
 end
 
 return T

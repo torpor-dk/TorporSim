@@ -196,7 +196,7 @@ function G.Env(ev)
             return { fulfilled = tonumber(pick.numFulfilled) or 0, required = tonumber(pick.numRequired) or 0, finished = pick.finished }
         end,
         count = function(item)
-            local ok, n = pc(_G.GetItemCount, item)
+            local ok, n = pc((_G.C_Item and _G.C_Item.GetItemCount) or _G.GetItemCount, item)
             return ok and tonumber(n) or 0
         end }
 end

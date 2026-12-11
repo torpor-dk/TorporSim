@@ -141,4 +141,32 @@ function T.test_tab_builds_refreshes_and_counts()
     _G.CreateFrame = nil
 end
 
+-- guild Talents page: a build string -> per-talent ranks on the class layout, marked as a build, with level notes; the tree view
+-- draws it, shows the build's rank text and lights a talent on Highlight
+function T.test_build_grid_maps_string_to_ranks_and_view_draws_it()
+    local ns = load(true)
+    local TL = ns.Talents
+    _G.UnitClass = function() return "Shaman", "SHAMAN" end
+    local str = "053503001-055030310051002051-03"
+    local g = TL.BuildGrid("0-5", str, nil, { ["Thundering Strikes"] = "lvl 10-14" })
+    assert(g[1].want == 17 and g[2].want == 31 and g[3].want == 3, g[1].want .. "/" .. g[2].want .. "/" .. g[3].want)
+    local c = g[2].cells[2]
+    assert(c.name == "Thundering Strikes" and c.want == 5 and c.have == 0 and c.state == "need" and c.build and c.note == "lvl 10-14")
+    assert(g[1].cells[2].want == 5 and g[2].cells[1].want == 0 and g[2].cells[1].have == 5 and g[2].cells[1].state == "extra")
+    assert(g[2].cells[1].note == nil and g[3].cells[16].want == 0)
+    for t, part in ipairs({ "053503001", "055030310051002051", "03" }) do -- every digit lands on its talent, the rest are 0
+        for i, cell in ipairs(g[t].cells) do assert(cell.want == (tonumber(part:sub(i, i)) or 0), t .. ":" .. i) end
+    end
+    assert(TL.BuildGrid("", "1", "FOO") == nil, "no layout: nil")
+    local v = TL.NewTrees(newFrame())
+    v.Set(g)
+    local b = v.cells[2][2]
+    assert(b.data == c and b.rank.text == "5/5" and v.heads[2].pts.text:find("31"), tostring(b.rank.text))
+    local marked
+    b.mark.SetShown = function(_, on) marked = on end
+    v.Highlight("Thundering Strikes"); assert(marked == true)
+    v.Highlight(nil); assert(marked == false)
+    _G.CreateFrame, _G.UnitClass = nil, nil
+end
+
 return T

@@ -116,7 +116,7 @@ function T.test_big_roster_is_chunked_under_server_cap()
 end
 
 ---------------------------------------------------------------- the server's decoder
-local server = os.getenv("AGGRO_GUILD") or (Mock.addon_dir .. "/../../../aggro-guild")
+local server = Mock.aggro_dir()
 function T.test_server_decoder_reads_guild()
     local dec = server .. "/server/providers/addon.js"
     if not io.open(dec) then print("skip: no aggro-guild decoder at " .. dec) return end

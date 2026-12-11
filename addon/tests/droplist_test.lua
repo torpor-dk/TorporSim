@@ -62,18 +62,43 @@ function T.test_three_areas()
     local left = P.DropLeft(m)
     local kinds = {}
     for _, e in ipairs(left) do kinds[#kinds + 1] = e.kind == "section" and ("[" .. e.label .. "]") or e.label end
-    assert(table.concat(kinds, ",") == "All,[Dungeons and raids],Scholomance,[Quests and other sources],Quests,Vendors,[Elsewhere],BoEs and world drops",
+    assert(table.concat(kinds, ",") == "All,[Quests and other sources],Quests,Vendors,[Elsewhere],BoEs and world drops",
         table.concat(kinds, ","))
     assert(left[1].total == 8 and left[1].have == 2)
     -- right list: all, one instance, one group, hide owned
     local flat = P.DropFlat(m, nil, false)
-    assert(flat[1].kind == "head" and flat[1].label == "Scholomance" and flat[2].kind == "boss" and flat[3].kind == "item")
+    -- dungeons: one line that opens Dungeons & Raids (the loot lives there now)
+    assert(flat[1].kind == "jump" and flat[1].label == "Scholomance" and flat[1].have == 1 and flat[2].kind == "head")
     flat = P.DropFlat(m, "world", false)
     assert(#flat == 4 and flat[1].label == "BoEs and world drops")
     flat = P.DropFlat(m, "k:vendor", true)
     assert(#flat == 0, "the only vendor item is owned: no header either")
     flat = P.DropFlat(m, 2017, true)
-    assert(#flat == 2 and flat[1].kind == "boss" and flat[2].item.id == 101)
+    assert(#flat == 0, "an instance is no Drop list selection any more")
+end
+
+-- "All" as cards: dungeons, outdoor zones (world drops / rares: no "open in Dungeons") and source groups, most EP to gain first
+function T.test_drop_cards_gain_best_and_zones()
+    local ns = setup()
+    local P = ns.Panels
+    local p, ix = fixture()
+    table.insert(ix.zones, { zone = 357, name = "Feralas", bosses = { { npc = 9, name = "Rare Yeti", items = { { 109, 357, 9, 500 } } } } })
+    table.insert(p.drops, { 109, 357, 9, 500 })
+    local m = P.DropModel(p, { ix = ix, own = { [102] = true }, isZone = function(n) return n == "Feralas" end })
+    assert(#m.instances == 2 and m.instances[2].world and not m.instances[1].world)
+    local gains = { [101] = 10, [102] = 50, [103] = 4, [109] = 20 }
+    local cards = P.DropCards(m, function(id) return gains[id] end)
+    local s = {}
+    for _, c in ipairs(cards) do s[#s + 1] = c.name .. "=" .. c.gain end
+    assert(table.concat(s, ","):find("^Feralas=20,Scholomance=10,Quests=4,"), table.concat(s, ","))
+    assert(cards[1].kind == "zone" and cards[1].best.id == 109 and math.abs(cards[1].exp - 10) < 1e-9, "50% drop: half the EP expected")
+    assert(cards[2].kind == "instance" and cards[2].best.id == 101 and cards[2].have == 1, "the owned item gains nothing")
+    -- the zone is a left-column entry with its own item list; "All" never offers to open it in Dungeons
+    local left = P.DropLeft(m)
+    assert(left[2].kind == "section" and left[2].label == "World drops by zone" and left[3].key == 357)
+    for _, r in ipairs(P.DropFlat(m, nil, false)) do assert(not (r.kind == "jump" and r.label == "Feralas")) end
+    local flat = P.DropFlat(m, 357, false)
+    assert(flat[1].kind == "head" and flat[1].label == "Feralas: Rare Yeti" and flat[2].item.id == 109)
 end
 
 function T.test_pvp_quartermaster_items_are_in_boes_and_world_drops()
@@ -129,7 +154,9 @@ function T.test_columns_fit_the_row()
     end
     local a, b = ns.Panels.Columns(546, true), ns.Panels.Columns(800, true)
     assert(b.name2 > a.name2 and b.name1 > a.name1, "names grow with the window")
-    assert(ns.Panels.Money(123456) == "12g 34s" and ns.Panels.Money(250) == "2s 50c" and ns.Panels.Money(7) == "7c")
+    local function plain(s) return (s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+    assert(plain(ns.Panels.Money(123456)) == "12g 34s" and plain(ns.Panels.Money(250)) == "2s 50c" and plain(ns.Panels.Money(7)) == "7c")
+    assert(ns.Panels.Money(123456):find("|cffF0B93812g|r", 1, true), "the coin colours")
 end
 
 function T.test_live_counts()

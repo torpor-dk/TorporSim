@@ -202,6 +202,17 @@ function T.test_pipes_in_shown_text_are_escaped()
     assert(p.meta.char == "A||cffff0000x" and p.names.zone[1] == "Z||Hq" and p.names.npc[2] == "B||r", p.meta.char)
 end
 
+-- the site's plan export carries meta.simDps (the last Simulate DPS): kept, so Fights.lua's session line can compare real fights with it
+function T.test_sim_dps_kept()
+    local ns = setup()
+    assert(ns.ImportPlan(plan_string(ns, '{"v":1,"meta":{"char":"A","simDps":237.2},"drops":[]}')))
+    assert(TorporSimDB.plan.meta.simDps == 237.2, tostring(TorporSimDB.plan.meta.simDps))
+    for _, bad in ipairs({ '"x"', "-1", "0", "1e99" }) do
+        assert(ns.ImportPlan(plan_string(ns, '{"v":1,"meta":{"char":"A","simDps":' .. bad .. '},"drops":[]}')))
+        assert(TorporSimDB.plan.meta.simDps == nil, bad)
+    end
+end
+
 function T.test_lua51_safe()
     local th = assert(io.open(Mock.addon_dir .. "/TorporSim.toc")); local toc = th:read("*a"); th:close()
     local skip = { Json = true, Export = true, Track = true }

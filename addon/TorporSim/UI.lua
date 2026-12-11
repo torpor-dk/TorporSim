@@ -30,7 +30,7 @@ local function inCombat() return InCombatLockdown and InCombatLockdown() end
 local function fire(e) if ns.Fire then ns.Fire(e) end end
 
 -- default tab order; "liste": the drop-list tab key, kept for saved ui.tab. "io" (Import/Export + options) is always shown, last.
-local ORDER = { where = 0, level = 1, bis = 2, gear = 3, ["liste"] = 4, chars = 5, talents = 6, attune = 7, orders = 8, io = 99 }
+local ORDER = { where = 0, level = 1, gsets = 1.5, bis = 2, gear = 3, ["liste"] = 4, chars = 5, sets = 5.2, rep = 5.4, squests = 5.6, talents = 6, attune = 7, orders = 8, market = 60, stats = 60.5, ledger = 60.6, crafts = 61, proflevel = 62, shopping = 63, browse = 64, favor = 65, sell = 66, books = 0.5, io = 99 }
 local tabs = {}       -- key -> {label, build, refresh, pane, built}
 local tabBtns = {}    -- index -> sidebar page button
 local current         -- selected tab key
@@ -66,6 +66,26 @@ local function sortedKeys()
   return ks
 end
 UI.TabKeys, UI.AllTabKeys = sortedKeys, allKeys
+
+-- top tabs: pages grouped by what the player is doing (layout pattern after OneForAll / Keep or Toss; no code or art taken).
+-- A page in no group, and Import/Export, sit under Settings. Hiding/reordering pages (the Pages box) still works inside a group.
+UI.GROUPS = {
+  { id = "gear", label = "Gear", icon = "gear", keys = { "level", "gsets", "bis", "gear", "liste", "talents", "chars", "sets", "rep", "squests" } },
+  { id = "level", label = "Levelling", icon = "levelling", keys = { "where", "glevel", "gtalents", "books" } },
+  { id = "dungeons", label = "Dungeons & Raids", icon = "dungeons", keys = { "gdungeons", "attune" } },
+  { id = "guild", label = "Guild", icon = "guild", keys = { "gchat", "orders", "gcalendar", "gchallenges", "gachievements" } },
+  { id = "market", label = "Market", icon = "market", keys = { "john", "market", "stats", "ledger", "browse", "cheap", "shopping", "favor", "sell", "farms", "crafts", "proflevel" } },
+  { id = "more", label = "Settings", icon = "settings", keys = { "io" } },
+}
+local GROUP_OF = {}
+for _, g in ipairs(UI.GROUPS) do for _, k in ipairs(g.keys) do GROUP_OF[k] = g.id end end
+function UI.GroupOf(key) return GROUP_OF[key] or "more" end
+-- visible page keys of one top tab, in the player's order
+function UI.GroupKeys(gid)
+  local out = {}
+  for _, k in ipairs(sortedKeys()) do if UI.GroupOf(k) == gid then out[#out + 1] = k end end
+  return out
+end
 
 local function shown() return UI.frame and UI.frame:IsShown() end
 
@@ -285,7 +305,9 @@ end
 
 -- window ----------------------------------------------------------------------
 -- layout (px): title bar, left page list (sidebar), content. Panes fill the content area and reflow when the window is resized.
-local TITLE_H, SIDE_W, HEAD_H, FOOT_H, PAGE_H = 30, 150, 40, 24, 26
+local BANNER_H, TABROW_H, GROUP_H = 58, 30, 38 -- banner header, top tab row, the sub-menu's group heading
+local TITLE_H, SIDE_W, HEAD_H, FOOT_H, PAGE_H = BANNER_H + TABROW_H, 160, 40, 24, 26
+local groupBtns = {} -- top tab buttons, in UI.GROUPS order
 UI.SIDE_W = SIDE_W
 local function th() return ns.Theme end
 local select
@@ -295,10 +317,19 @@ local function setActive()
     local T = th()
     if T then
       local c = on and T.C.panel2 or T.C.panel
-      b.bg:SetVertexColor(c[1], c[2], c[3], 1)
+      b.bg:SetVertexColor(c[1], c[2], c[3], on and 0.85 or 0.2)
       T.SetColor(b.label, on and T.C.gold or T.C.text)
     end
     if on then b.mark:Show() else b.mark:Hide() end
+  end
+  local g = current and UI.GroupOf(current)
+  for _, b in ipairs(groupBtns) do
+    local on, T = b.gid == g, th()
+    if T then
+      T.Backdrop(b, on and T.C.panel2 or { T.C.panel[1], T.C.panel[2], T.C.panel[3], 0.8 }, on and T.C.gold or T.C.border)
+      T.SetColor(b.label, on and T.C.gold or T.C.text)
+    end
+    if on then b.under:Show() else b.under:Hide() end
   end
 end
 
@@ -323,7 +354,11 @@ select = function(key, noExport)
     if not ok and _G.geterrorhandler then _G.geterrorhandler()(err) end
   end
   t.pane:Show()
+  local regroup = not current or UI.GroupOf(current) ~= UI.GroupOf(key)
   current = key; u.tab = key; char().lastTab = key
+  if type(char().groupTab) ~= "table" then char().groupTab = {} end
+  char().groupTab[UI.GroupOf(key)] = key
+  if regroup and UI.layoutTabs then UI.layoutTabs() end
   setActive()
   if key == "io" then
     UI.ioRefresh()
@@ -344,7 +379,7 @@ UI.CountOf = countOf
 -- the count column takes room from the label only while it has text (a page without a count gets the whole row)
 local function setCount(b, txt)
   b.count:SetText(txt)
-  b.label:ClearAllPoints(); b.label:SetPoint("LEFT", 12, 0); b.label:SetPoint("RIGHT", txt ~= "" and -44 or -8, 0)
+  b.label:ClearAllPoints(); b.label:SetPoint("LEFT", b.hasIcon and 30 or 12, 0); b.label:SetPoint("RIGHT", txt ~= "" and -44 or -8, 0)
 end
 UI.NAV_CHARS = { counted = 12, plain = 17 } -- label length that fits the 150 px list at 12 px type (tests check every page)
 
@@ -356,10 +391,11 @@ local function pageButton(parent, i)
   local T = th()
   local b = CreateFrame("Button", "TorporSimFrameTab" .. i, parent)
   b:SetHeight(PAGE_H)
-  b:SetPoint("TOPLEFT", 0, -8 - (i - 1) * (PAGE_H + 2)); b:SetPoint("TOPRIGHT", 0, -8 - (i - 1) * (PAGE_H + 2))
+  b:SetPoint("TOPLEFT", 4, -GROUP_H - 6 - (i - 1) * (PAGE_H + 2)); b:SetPoint("TOPRIGHT", -4, -GROUP_H - 6 - (i - 1) * (PAGE_H + 2))
   b.bg = T.Fill(b, T.C.panel, "BACKGROUND"); b.bg:SetAllPoints()
   local hl = T.Fill(b, { 1, 1, 1, 0.06 }, "HIGHLIGHT"); hl:SetAllPoints()
   b.mark = T.Accent(b, "LEFT", 3); b.mark:Hide()
+  b.icon = b:CreateTexture(nil, "ARTWORK"); b.icon:SetSize(18, 18); b.icon:SetPoint("LEFT", 8, 0); b.icon:Hide()
   b.label = T.Text(b, "", T.C.text, true); b.label:SetPoint("LEFT", 12, 0); b.label:SetPoint("RIGHT", -44, 0)
   b.label:SetWordWrap(false)
   b.count = T.Text(b, "", T.C.gold); b.count:SetPoint("RIGHT", -8, 0); b.count:SetJustifyH("RIGHT"); b.count:SetWidth(40)
@@ -371,20 +407,65 @@ local function pageButton(parent, i)
   return b
 end
 
+-- a top tab: icon + label, gold edge and a crimson underline when active; opens the page last used in that group
+local function groupButton(parent, g)
+  local T = th()
+  local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
+  b:SetHeight(TABROW_H - 4)
+  b.icon = b:CreateTexture(nil, "ARTWORK"); b.icon:SetSize(16, 16); b.icon:SetPoint("LEFT", 8, 0); b.icon:SetTexture(T.MEDIA .. "page_" .. g.icon .. ".tga")
+  b.label = T.Text(b, L[g.label], T.C.text, true); b.label:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
+  b.under = T.Fill(b, T.C.red, "OVERLAY"); b.under:SetHeight(2); b.under:SetPoint("BOTTOMLEFT", 6, 1); b.under:SetPoint("BOTTOMRIGHT", -6, 1); b.under:Hide()
+  local hl = T.Fill(b, { 1, 1, 1, 0.06 }, "HIGHLIGHT"); hl:SetAllPoints()
+  local tw = tonumber(b.label.GetStringWidth and b.label:GetStringWidth())
+  b:SetWidth(math.floor((tw or (#L[g.label] * 7)) + 40))
+  b.gid = g.id
+  b:SetScript("OnClick", function()
+    local keys = UI.GroupKeys(g.id)
+    local last = type(char().groupTab) == "table" and char().groupTab[g.id]
+    local pick = keys[1]
+    for _, k in ipairs(keys) do if k == last then pick = k end end
+    if pick then select(pick) end
+  end)
+  return b
+end
+
 local function layoutTabs()
   local f = UI.frame
   if not f then return end
-  local keys = sortedKeys()
+  -- top tabs: only groups with a visible page
+  local prev
+  for i, g in ipairs(UI.GROUPS) do
+    local b = groupBtns[i] or groupButton(UI.tabrow, g)
+    groupBtns[i] = b
+    b:ClearAllPoints()
+    if #UI.GroupKeys(g.id) > 0 then
+      if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("LEFT", UI.tabrow, "LEFT", 0, 0) end
+      b:Show(); prev = b
+    else b:Hide() end
+  end
+  -- sub-menu: the current group's heading and pages
+  local gid = UI.GroupOf(current or ui().tab)
+  if #UI.GroupKeys(gid) == 0 then gid = UI.GroupOf(sortedKeys()[1] or "io") end
+  for _, g in ipairs(UI.GROUPS) do
+    if g.id == gid and UI.groupHead then
+      UI.groupHead.icon:SetTexture(th().MEDIA .. "page_" .. g.icon .. ".tga"); UI.groupHead.label:SetText(L[g.label])
+    end
+  end
+  local keys = UI.GroupKeys(gid)
   for i = #keys + 1, #tabBtns do tabBtns[i]:Hide(); tabBtns[i].key = nil end
   for i, k in ipairs(keys) do
     local b = tabBtns[i] or pageButton(UI.side, i)
     tabBtns[i] = b
     b.key = k
+    local ic = th().PageIcon(k)
+    b.hasIcon = ic ~= nil
+    if ic then b.icon:SetTexture(ic); b.icon:Show() else b.icon:Hide() end
     b.label:SetText(tabs[k].label); setCount(b, countOf(k)); b:Show()
     b:SetScript("OnClick", function() select(k) end)
   end
   setActive()
 end
+UI.layoutTabs = layoutTabs
 
 -- count: optional function -> short text shown after the page name (live count), e.g. "9/16"
 function UI.AddTab(key, label, build, refreshFn, count)
@@ -467,23 +548,77 @@ function UI.ToggleTabsBox()
   if f:IsShown() then f:Hide() else UI.tabsRefresh(); f:Show() end
 end
 
--- window scale 0.6..1.4, saved account-wide
+-- window scale 0.5..1.5 (owner 2026-12-11: 50 % to 150 %, also in Settings), saved account-wide
+UI.SCALE_MIN, UI.SCALE_MAX = 0.5, 1.5
 function UI.SetScale(v)
   v = tonumber(v)
   if not v or v ~= v then return end
-  v = math.floor(math.max(0.6, math.min(1.4, v)) * 100 + 0.5) / 100
+  v = math.floor(math.max(UI.SCALE_MIN, math.min(UI.SCALE_MAX, v)) * 100 + 0.5) / 100
   ui().scale = v
   if UI.frame then UI.frame:SetScale(v) end
   return v
 end
 
-local MIN_W, MIN_H, DEF_W, DEF_H = 720, 460, 780, 500
+-- network dot in the title bar (Comm.Health: green ok, yellow partial, grey off); refreshed on show and every 30 s while shown
+local DOT = { ok = { 0.25, 0.8, 0.35 }, partial = { 0.95, 0.75, 0.2 }, off = { 0.5, 0.5, 0.5 } }
+function UI.NetTipLines()
+  local H = ns.Comm and ns.Comm.Health and ns.Comm.Health()
+  if not H then return { L["Guild network: not loaded"] } end
+  if H.state == "off" then return { L["Off: you haven't allowed talking to guildmates (/tsim comms net on)"] } end
+  local who
+  if H.me then who = L["runs here"] elseif #H.syncers > 0 then who = L["via "] .. H.syncers[1] else who = L["nobody online - John's answers and site news need someone running TorporSync"] end
+  local lines = { string.format(L["Guild network: %d guildmates with TorporSim online. TorporSync: %s"], H.peers, who) }
+  local feed = ns.Activity and ns.Activity.List and ns.Activity.List(8) or {}
+  if #feed > 0 then
+    lines[#lines + 1] = L["Recent guild activity (last 30 min)"]
+    for _, e in ipairs(feed) do lines[#lines + 1] = e.line end
+  end
+  return lines
+end
+function UI.NetDot(bar, title)
+  local d = CreateFrame("Frame", nil, bar)
+  d:SetSize(14, 14); d:SetPoint("LEFT", title, "RIGHT", 8, 0); d:EnableMouse(true)
+  local tex = d:CreateTexture(nil, "OVERLAY"); tex:SetAllPoints(); tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+  local function paint()
+    local H = ns.Comm and ns.Comm.Health and ns.Comm.Health()
+    local c = DOT[H and H.state or "off"]
+    tex:SetVertexColor(c[1], c[2], c[3], 1)
+  end
+  d:SetScript("OnEnter", function(self)
+    if not _G.GameTooltip then return end
+    _G.GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    for i, l in ipairs(UI.NetTipLines()) do _G.GameTooltip:AddLine(l, i == 1 and 1 or 0.7, i == 1 and 1 or 0.73, i == 1 and 1 or 0.78, true) end
+    _G.GameTooltip:Show()
+  end)
+  d:SetScript("OnLeave", function() if _G.GameTooltip then _G.GameTooltip:Hide() end end)
+  local function loop()
+    if not (UI.frame and UI.frame:IsShown()) then UI.dotLoop = false; return end
+    pcall(paint)
+    if _G.C_Timer and _G.C_Timer.After then _G.C_Timer.After(30, loop) else UI.dotLoop = false end
+  end
+  UI.RefreshDot = function() pcall(paint); if not UI.dotLoop and _G.C_Timer and _G.C_Timer.After then UI.dotLoop = true; _G.C_Timer.After(30, loop) end end
+  UI.dot = d
+  pcall(paint)
+end
+
+local MIN_W, MIN_H, DEF_W, DEF_H = 760, 520, 840, 580
+-- main_bg.tga (512 px wide): the divider's centre is at x 150, its diamond ends by x 162. The left slice (0..166) is drawn so that
+-- x 150 falls on the sidebar edge -> width of the left slice, its right texture coordinate
+local ART_PX, ART_DIV, ART_CUT = 512, 150, 166
+function UI.ArtSplit(sideW) return math.floor(sideW * ART_CUT / ART_DIV + 0.5), ART_CUT / ART_PX end
 UI.MIN_W, UI.MIN_H = MIN_W, MIN_H
 local function window()
   if UI.frame then return UI.frame end
   local T = th()
   local f = CreateFrame("Frame", "TorporSimFrame", UIParent, "BackdropTemplate")
-  T.Backdrop(f, T.C.bg, T.C.border)
+  T.Backdrop(f, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }) -- the owner's main_bg.tga is the panel (rounded, gold frame)
+  -- main_bg.tga in two slices so its gold divider (with the diamond) sits on the sidebar's right edge at any window width;
+  -- stretched whole, it landed ~80 px inside the content pane
+  local artW, artU = UI.ArtSplit(SIDE_W)
+  f.art = f:CreateTexture(nil, "BACKGROUND"); f.art:SetPoint("TOPLEFT"); f.art:SetPoint("BOTTOMLEFT"); f.art:SetWidth(artW)
+  f.art:SetTexture(T.MEDIA .. "main_bg.tga"); f.art:SetTexCoord(0, artU, 0, 1)
+  f.art2 = f:CreateTexture(nil, "BACKGROUND"); f.art2:SetPoint("TOPLEFT", artW, 0); f.art2:SetPoint("BOTTOMRIGHT")
+  f.art2:SetTexture(T.MEDIA .. "main_bg.tga"); f.art2:SetTexCoord(artU, 1, 0, 1)
   f:SetFrameStrata("HIGH"); f:SetToplevel(true)
   local size = ui().size
   local w, h = DEF_W, DEF_H
@@ -511,11 +646,21 @@ local function window()
     if IsControlKeyDown and IsControlKeyDown() then UI.SetScale((tonumber(ui().scale) or 1) + (delta > 0 and 0.05 or -0.05)) end
   end)
   -- title bar: card colour, crimson rule under it, Cinzel title, Pages + close buttons
-  local bar = T.Panel(f, T.C.panel, T.C.border)
-  bar:SetPoint("TOPLEFT"); bar:SetPoint("TOPRIGHT"); bar:SetHeight(TITLE_H)
-  local rule = T.Fill(bar, T.C.red, "OVERLAY"); rule:SetHeight(2); rule:SetPoint("BOTTOMLEFT"); rule:SetPoint("BOTTOMRIGHT")
-  local title = T.Heading(bar, L["TorporSim"], 15); title:SetPoint("LEFT", 12, 1)
+  -- banner header: the owner's book art as a strip, darkened on the left for the emblem and title
+  local bar = T.Panel(f, { T.C.panel[1], T.C.panel[2], T.C.panel[3], 0.9 }, T.C.border)
+  bar:SetPoint("TOPLEFT", 4, -4); bar:SetPoint("TOPRIGHT", -4, -4); bar:SetHeight(BANNER_H - 4)
+  local strip = bar:CreateTexture(nil, "BORDER"); strip:SetPoint("TOPLEFT", 1, -1); strip:SetPoint("BOTTOMRIGHT", -1, 1)
+  strip:SetTexture(T.MEDIA .. "whatsnew_banner.tga"); strip:SetTexCoord(0, 1, 0.40, 0.56); strip:SetAlpha(0.85)
+  local shade = T.Fill(bar, { 0, 0, 0, 0.45 }, "ARTWORK"); shade:SetPoint("TOPLEFT"); shade:SetPoint("BOTTOMLEFT"); shade:SetWidth(300)
+  local rule = T.Fill(bar, T.C.gold, "OVERLAY"); rule:SetHeight(1); rule:SetPoint("BOTTOMLEFT"); rule:SetPoint("BOTTOMRIGHT")
+  local emblem = bar:CreateTexture(nil, "OVERLAY"); emblem:SetSize(42, 42); emblem:SetPoint("LEFT", 8, 0); emblem:SetTexture(T.MEDIA .. "torporsim_icon.tga")
+  local title = T.Heading(bar, L["TorporSim"], 20); title:SetPoint("TOPLEFT", emblem, "TOPRIGHT", 8, -4)
+  local sub = T.Text(bar, L["GUILD COMPANION"], T.C.gold); sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 1, -3)
+  -- top tab row under the banner
+  local tabrow = CreateFrame("Frame", nil, f); tabrow:SetPoint("TOPLEFT", 8, -BANNER_H - 2); tabrow:SetPoint("TOPRIGHT", -8, -BANNER_H - 2); tabrow:SetHeight(TABROW_H - 2)
+  UI.tabrow = tabrow
   UI.title = title
+  UI.NetDot(bar, title)
   local close = T.Button(bar, "X", 22, function() f:Hide() end, false, 20); close:SetPoint("RIGHT", -5, 1)
   close.tip = L["Close (Esc)"]
   local tb = T.Button(bar, L["Pages"], 64, UI.ToggleTabsBox, false, 20); tb:SetPoint("RIGHT", close, "LEFT", -4, 0)
@@ -535,9 +680,15 @@ local function window()
   end)
   if UISpecialFrames then table.insert(UISpecialFrames, "TorporSimFrame") end
   -- sidebar: the pages with live counts; the active one has a crimson edge and gold text
-  local side = T.Panel(f, T.C.panel, T.C.border)
+  local side = T.Panel(f, { T.C.panel[1], T.C.panel[2], T.C.panel[3], 0.35 }, T.C.border)
   side:SetPoint("TOPLEFT", 0, -TITLE_H); side:SetPoint("BOTTOMLEFT", 0, 0); side:SetWidth(SIDE_W)
   UI.side = side
+  -- the sub-menu's heading: the current top tab's icon and name
+  local gh = CreateFrame("Frame", nil, side); gh:SetPoint("TOPLEFT", 6, -4); gh:SetPoint("TOPRIGHT", -6, -4); gh:SetHeight(GROUP_H - 6)
+  gh.icon = gh:CreateTexture(nil, "ARTWORK"); gh.icon:SetSize(26, 26); gh.icon:SetPoint("LEFT", 2, 0)
+  gh.label = T.Heading(gh, "", 14); gh.label:SetPoint("LEFT", gh.icon, "RIGHT", 8, 0); gh.label:SetPoint("RIGHT", 0, 0); gh.label:SetJustifyH("LEFT")
+  local ghr = T.Fill(gh, T.C.border); ghr:SetHeight(1); ghr:SetPoint("BOTTOMLEFT", 0, -2); ghr:SetPoint("BOTTOMRIGHT", 0, -2)
+  UI.groupHead = gh
   UI.header = T.Text(f, "", T.C.text, true); UI.header:SetPoint("TOPLEFT", SIDE_W + 12, -(TITLE_H + 8)); UI.header:SetPoint("RIGHT", -12, 0)
   UI.header:SetWordWrap(false)
   UI.warn = T.Text(f, "", T.C.gold); UI.warn:SetPoint("TOPLEFT", SIDE_W + 12, -(TITLE_H + 26)); UI.warn:SetPoint("RIGHT", -12, 0)
@@ -547,7 +698,7 @@ local function window()
   UI.footer = T.Text(f, "", T.C.muted); UI.footer:SetPoint("BOTTOMLEFT", SIDE_W + 12, 8); UI.footer:SetPoint("RIGHT", -24, 0)
   UI.footer:SetWordWrap(false)
   UI.frame = f
-  f:SetScript("OnShow", function() if needsRefresh then refresh() end end)
+  f:SetScript("OnShow", function() if UI.RefreshDot then UI.RefreshDot() end; if needsRefresh then refresh() end end)
   layoutTabs()
   return f
 end
@@ -660,6 +811,7 @@ local CMDS = {
   { "Export & import", { "export" }, "/tsim export", "export your character (TSIM-CHAR1 string) for wowsim.torpor.dk and the guild site", function() exportNow2({}) end },
   { "Export & import", { "raid" }, "/tsim raid", "inspect raid/party members in range and export them all (TSIM-RAID1)", loaded("Raid", function(m) return m.Start() end) },
   { "Export & import", { "ah" }, "/tsim ah [2]", "auction house scan (AH open; one every 15 min), else the last scan", loaded("AH", function(m, r) return m.Command(r) end), true },
+  { "Export & import", { "price", "market" }, "/tsim price <item link>", "price chart and trend", loaded("Market", function(m, r) return m.Command(r) end) },
   { "Export & import", { "guild" }, "/tsim guild [2|data]", "guild roster incl. offline members for aggro.torpor.dk; 'data' opens the TorporSim_Guild pages", function(r)
     local w = r:match("^(%a+)")
     if w == "data" or w == "open" or w == "status" or w == "info" or w == "font" then return loaded("GD", function(m, x) return m.Command(x) end)(r) end
@@ -675,21 +827,33 @@ local CMDS = {
   { "Tips", { "tips" }, "/tsim tips [on|off]", "one-line hints for new players", loaded("Tips", function(m, r) return m.Command(r) end) },
   { "Calendar", { "calendar" }, "/tsim calendar [on|off]", "send the game's calendar (holidays, resets) with the export", loaded("Calendar", function(m, r) return m.Command(r) end) },
   { "Settings", { "options", "settings" }, "/tsim options", "settings panel: panels, tips, reminders, timer default", loaded("Settings", function(m) return m.Open() end) },
-  { "Settings", { "scale" }, "/tsim scale 0.9", "window size 0.6 to 1.4 (Ctrl+wheel)", function(r)
+  { "Settings", { "scale" }, "/tsim scale 0.9", "window size 0.5 to 1.5 (Ctrl+wheel, Settings)", function(r)
     local v = UI.SetScale(r ~= "" and r or 1)
-    if not v then return print(L["TorporSim: scale must be a number from 0.6 to 1.4, e.g. /tsim scale 0.9"]) end
+    if not v then return print(L["TorporSim: scale must be a number from 0.5 to 1.5, e.g. /tsim scale 0.9"]) end
     return print(string.format(L["TorporSim: window scale %.2f"], v))
   end },
-  { "Settings", { "comms", "net" }, "/tsim comms [net|relay on|off]", "guildmate comms: what is on, and the switches (everything is off until you say yes)", loaded("Consent", function(m, r) return m.Command(r) end) },
+  { "Settings", { "comms", "net" }, "/tsim comms [net|relay|activity on|off]", "guildmate comms: what is on, and the switches (everything is off until you say yes)", loaded("Consent", function(m, r) return m.Command(r) end) },
+  { "Settings", { "lfg" }, "/tsim lfg [text]", "tell guildmates what you are looking for for 15 minutes (needs activity notes on); no text clears it", loaded("Activity", function(m, r) return m.Lfg(r) end) },
+  { "Windows & guides", { "feed" }, "/tsim feed", "recent guild activity (last 30 min)", loaded("Activity", function(m) return m.Command() end) },
+  { "Settings", { "trail" }, "/tsim trail [on|off]", "movement trail (recorded in game; uploaded only with 'Upload my trail')", loaded("Trail", function(m, r) return m.Command(r) end) },
+  { "Settings", { "fight" }, "/tsim fight [on|off|probe]", "boss fight replays (probe: what the game gives here)", loaded("FightReplay", function(m, r) return m.Command(r) end) },
+  { "Settings", { "flight" }, "/tsim flight [on|off]", "flight timer bar on flight paths", loaded("FlightTimer", function(m, r) return m.Command(r) end) },
+  { "Settings", { "guildmap" }, "/tsim guildmap", "guildmates on the world and dungeon maps", loaded("Positions", function(m) return m.ToggleMap() end) },
+  { "Settings", { "journey" }, "/tsim journey", "counts of your recorded journey (zones, levels, deaths, bosses...)", loaded("Journey", function(m) return m.Command() end) },
   { "Settings", { "relay" }, "/tsim relay [now]", "relay my progress through a guildmate running TorporSync", loaded("Relay", function(m, r) return m.Command(r) end) },
   { "Settings", { "feedback" }, "/tsim feedback <text>", "feedback about John, the addon or the site (goes with your export, or relayed)", function(r)
     if not ns.Feedback then return print(L["Not loaded"]) end
     if r == "" then return ns.Feedback.Prompt() end
     return ns.Feedback.Command(r)
   end },
+  { "Settings", { "bug" }, "/tsim bug [clear]", "copyable report of TorporSim errors for bug reports", function(r)
+    if not ns.Diagnostics then return print(L["Not loaded"]) end
+    return ns.Diagnostics.Command(r)
+  end },
   { "Settings", { "tabs" }, "/tsim tabs", "reset hidden/moved tabs", function() return UI.ResetTabs() end },
   { "Settings", { "minimap" }, "/tsim minimap", "show/hide the minimap button", function() toggleMinimap(); if UI.optMap then UI.optMap:SetChecked(ui().minimap) end end },
   { "Settings", { "probe" }, "/tsim probe", "check client APIs", function() return UI.Show(UI.Probe()) end },
+  { "Settings", { "whatsnew" }, "/tsim whatsnew", "what is new in this version", loaded("Settings", function(m) return m.ShowNews(true) end) },
   { "Settings", { "help" }, "/tsim help", "this list", function() return UI.Help() end },
   { "Windows & guides", { "show" }, "/tsim show", "show/hide the window", function() return UI.Toggle() end },
   { "Windows & guides", { "list" }, "/tsim list", "drop list", function() return openOr("liste", function() return ns.ListText and ns.ListText() or L["Not loaded"] end) end },
@@ -707,6 +871,9 @@ local CMDS = {
     if not ns.Tracker then return print(L["Not loaded"]) end
     if not ns.Tracker.ShowCard(tonumber(r) or 1) then print(L["TorporSim: no run card yet"]) end
   end, true },
+  { "Windows & guides", { "trophies" }, "/tsim trophies", "your trophies, in the Dungeons page", loaded("RunCard", function(m) return m.Open("trophies") end) },
+  { "Windows & guides", { "runs" }, "/tsim runs", "your past dungeon runs with awards, in the Dungeons page", loaded("RunCard", function(m) return m.Open("runs") end) },
+  { "Windows & guides", { "awards" }, "/tsim awards [send|import]", "send the last run's awards to the party; import Podium data", loaded("RunCard", function(m, r) return m.Command(r) end) },
   { "Windows & guides", { "ofa" }, "/tsim ofa", "TorporSim's page in the OneForAll window", function()
     if ns.OFA and ns.OFA.Open() then return end
     return print(L["TorporSim: OneForAll is not loaded (or too old for its plugin API)"])
@@ -753,7 +920,7 @@ function UI.MinimapButton()
   local b = CreateFrame("Button", "TorporSimMinimapButton", Minimap)
   b:SetSize(28, 28); b:SetFrameStrata("MEDIUM"); b:RegisterForDrag("LeftButton")
   b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-  b:SetNormalTexture("Interface\\Icons\\Spell_Nature_Lightning")
+  b:SetNormalTexture("Interface\\AddOns\\TorporSim\\Media\\minimap_button")
   b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
   local border = b:CreateTexture(nil, "OVERLAY")
   border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder"); border:SetSize(52, 52); border:SetPoint("TOPLEFT")

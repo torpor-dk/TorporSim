@@ -50,6 +50,7 @@ local STATMAP = { ITEM_MOD_STRENGTH_SHORT = "str", ITEM_MOD_AGILITY_SHORT = "agi
     ITEM_MOD_MANA_REGENERATION_SHORT = "mp5", ITEM_MOD_POWER_REGEN0_SHORT = "mp5", ITEM_MOD_DAMAGE_PER_SECOND_SHORT = "dps",
     RESISTANCE0_NAME = "armor", ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = "defense", ITEM_MOD_DODGE_RATING_SHORT = "dodge",
     ITEM_MOD_PARRY_RATING_SHORT = "parry", ITEM_MOD_BLOCK_RATING_SHORT = "block", ITEM_MOD_BLOCK_VALUE_SHORT = "blockValue" }
+LV.INV, LV.PAPERDOLL, LV.EQUIPLOC = INV, PAPERDOLL, EQUIPLOC
 local SLOTNAME = { [1] = "Head", [2] = "Neck", [3] = "Shoulder", [15] = "Back", [5] = "Chest", [9] = "Wrist", [10] = "Hands",
     [6] = "Waist", [7] = "Legs", [8] = "Feet", [11] = "Ring 1", [12] = "Ring 2", [13] = "Trinket 1", [14] = "Trinket 2",
     [16] = "Main Hand", [17] = "Off Hand", [18] = "Ranged" }
@@ -69,6 +70,7 @@ local function suffixOf(link)
     for f in (p .. ":"):gmatch("([^:]*):") do n = n + 1; if n == 7 then return (tonumber(f) or 0) ~= 0 end end
 end
 local function slotName(inv) return L[SLOTNAME[inv] or tostring(inv)] end
+LV.SlotName = slotName
 
 ---------------------------------------------------------------- player
 local levelOverride -- PLAYER_LEVEL_UP passes the new level before UnitLevel has it
@@ -185,20 +187,44 @@ function LV.Tree(cls, talents)
     return best
 end
 
+-- the spec you play by your talents ("Enhancement"; the Gear Planner's pick wins) | nil: no talent points yet
+function LV.PlayedSpec()
+    local cls = LV.PlayerClass()
+    local t, pick = TREES[cls], LV.SpecPick()
+    if not t then return nil end
+    if pick then return t[pick] end
+    local talents = ns.CollectTalents and ns.CollectTalents() or ""
+    local n = 0
+    for _, x in ipairs(LV.Points(talents)) do n = n + x end
+    return n > 0 and t[LV.Tree(cls, talents)] or nil
+end
+
 function LV.Role(cls, talents)
     cls = cls or LV.PlayerClass()
     return (ROLE[cls] or ROLE.warrior)[LV.Tree(cls, talents)] or "melee"
 end
 
 -- "Enhancement": the imported plan's spec when the plan is for this class, else the tree with most points (cached with the weights)
+-- the Gear Planner's spec choice (per character): 1..3 = that tree's default weights; nil = the plan's weights, else your talents
+function LV.SpecPick()
+    local c = _G.TorporSimCharDB
+    local v = type(c) == "table" and tonumber(c.lvSpec)
+    return v and v >= 1 and v <= 3 and v or nil
+end
+function LV.SetSpecPick(v)
+    if type(_G.TorporSimCharDB) ~= "table" then _G.TorporSimCharDB = {} end
+    _G.TorporSimCharDB.lvSpec = v
+    LV.Invalidate()
+end
 local sCache
 function LV.SpecName()
     if sCache and ns.frame then return sCache end
     local cls = LV.PlayerClass()
     local p = _G.TorporSimDB and _G.TorporSimDB.plan
     local _, pcls = LV.ParsePawn(p and p.pawn)
+    local t, pick = TREES[cls], LV.SpecPick()
+    if pick then sCache = t and t[pick] or "?"; return sCache end
     if p and p.meta and p.meta.spec and pcls == cls then sCache = p.meta.spec; return sCache end
-    local t = TREES[cls]
     sCache = t and t[LV.Tree(cls, ns.CollectTalents and ns.CollectTalents() or "")] or "?"
     return sCache
 end
@@ -211,9 +237,10 @@ function LV.Weights()
     local p = _G.TorporSimDB and _G.TorporSimDB.plan
     local w, pcls = LV.ParsePawn(p and p.pawn)
     local label
-    if w and (not pcls or pcls == cls or pcls == "") then label = L["plan weights"]
+    local pick = LV.SpecPick()
+    if w and not pick and (not pcls or pcls == cls or pcls == "") then label = L["plan weights"]
     else
-        local role = LV.Role(cls, ns.CollectTalents and ns.CollectTalents() or "")
+        local role = pick and ((ROLE[cls] or ROLE.warrior)[pick] or "melee") or LV.Role(cls, ns.CollectTalents and ns.CollectTalents() or "")
         w, label = DEFAULTS[role], string.format(L["default %s weights"], L[role])
     end
     wCache = { w, label }
@@ -233,11 +260,20 @@ end
 LV.Score = score
 
 ---------------------------------------------------------------- equipped, bags, bank
--- stats of a link: the item table for plain items, GetItemStats for suffix items and items the table does not know
+-- stats of a link: the item table for plain items, GetItemStats for suffix items and items the table does not know.
+-- -> stats, unknown: unknown = true when the client has not loaded the item yet (its data is requested; the load event
+-- re-scores). Scoring the base item without its suffix (or {}) instead would make every cheap green look like an upgrade.
+local pending = {} -- item id -> true: worn items waiting for their data
+LV.pending = pending
 local function statsOf(link, rec)
     if rec and not suffixOf(link) then return rec.stats end
     local gs = (_G.C_Item and _G.C_Item.GetItemStats) or _G.GetItemStats
     local t = gs and pc(gs, link)
+    if type(t) ~= "table" or next(t) == nil then
+        local id = idOf(link)
+        if id then pending[id] = true; pc(_G.C_Item and _G.C_Item.RequestLoadItemDataByID, id) end
+        return rec and rec.stats or {}, true
+    end
     if type(t) == "table" then
         local out = {}
         for k, v in pairs(t) do if STATMAP[k] then out[STATMAP[k]] = (out[STATMAP[k]] or 0) + v end end
@@ -256,7 +292,9 @@ local function equipped()
         local link = pc(_G.GetInventoryItemLink, "player", inv)
         local id = idOf(link)
         local rec = id and d[id]
-        e[inv] = { id = id, slot = rec and rec.slot, score = id and score(statsOf(link, rec), inv == 18 and "ranged" or "", w) or 0 }
+        local st, unknown = nil, nil
+        if id then st, unknown = statsOf(link, rec) end
+        e[inv] = { id = id, slot = rec and rec.slot, score = id and score(st, inv == 18 and "ranged" or "", w) or 0, unknown = unknown }
     end
     eqCache = e
     return e
@@ -270,7 +308,7 @@ function LV.ScanBank()
     local db = _G.TorporSimDB
     if type(db) ~= "table" then db = {}; _G.TorporSimDB = db end
     if type(db.bank) ~= "table" then db.bank = {} end
-    db.bank[charKey()] = { at = pc(_G.time) or 0, items = ns.ScanContainers(-1, (_G.NUM_BAG_SLOTS or 4) + (_G.NUM_BANKBAGSLOTS or 6), "bank") }
+    db.bank[charKey()] = { at = pc(_G.time) or 0, items = ns.ScanContainers(ns.BankBagIDs(), "bank") }
 end
 
 local function itemInfo(id) return pc((_G.C_Item and _G.C_Item.GetItemInfo) or _G.GetItemInfo, id) end
@@ -280,7 +318,7 @@ local ownCache
 local function owned()
     if ownCache and ns.frame then return ownCache end
     local d, cls = LV.DB(), LV.PlayerClass()
-    local list = ns.ScanContainers and ns.ScanContainers(0, _G.NUM_BAG_SLOTS or 4, "bag") or {}
+    local list = ns.ScanContainers and ns.ScanContainers(ns.BagIDs(), "bag") or {}
     local bank = _G.TorporSimDB and type(_G.TorporSimDB.bank) == "table" and _G.TorporSimDB.bank[charKey()]
     for _, it in ipairs(bank and type(bank.items) == "table" and bank.items or {}) do list[#list + 1] = it end
     local out, seen = {}, {}
@@ -305,6 +343,19 @@ local function owned()
 end
 
 local function invalidate() eqCache, ownCache, wCache, sCache = nil, nil, nil, nil end
+-- a worn item's data arrived: score the gear again
+function LV.OnItemLoaded(id)
+    if not (id and pending[id]) then return false end
+    pending[id] = nil
+    invalidate()
+    return true
+end
+-- inventory slots whose worn item is still loading (the Planner shows them as unknown, not as empty)
+function LV.UnknownSlots()
+    local out = {}
+    for inv, e in pairs(equipped()) do if e.unknown then out[inv] = true end end
+    return out
+end
 
 -- score of everything worn: the "Gear value" a gain is a percentage of
 function LV.GearTotal()
@@ -351,9 +402,10 @@ local function targets(c, e, cls)
     end
     return t
 end
--- score of what the candidate replaces in `inv` (a two-hander replaces both hands)
+-- score of what the candidate replaces in `inv` (a two-hander replaces both hands); nil while a worn item there is not loaded
 local function baseFor(c, inv, e)
-    if c.slot == "twoHand" then return e[16].score + e[17].score end
+    if c.slot == "twoHand" then if e[16].unknown or e[17].unknown then return nil end return e[16].score + e[17].score end
+    if e[inv].unknown then return nil end
     return e[inv].score
 end
 
@@ -366,7 +418,7 @@ function LV.GainOf(c)
     for _, inv in ipairs(tg) do if e[inv].id == c.id then return nil end end
     for _, inv in ipairs(tg) do
         local b = baseFor(c, inv, e)
-        if not bestBase or b < bestBase then bestInv, bestBase = inv, b end
+        if b and (not bestBase or b < bestBase) then bestInv, bestBase = inv, b end
     end
     if not bestInv then return nil end
     best = c.score - bestBase
@@ -382,7 +434,7 @@ function LV.Rows(level)
     local cands = LV.Candidates(level, cls, true)
     local rows, taken = {}, {}
     for _, inv in ipairs(PAPERDOLL) do
-        local row = { slot = inv, slotName = slotName(inv), equippedId = e[inv].id }
+        local row = { slot = inv, slotName = slotName(inv), equippedId = e[inv].id, unknown = e[inv].unknown }
         for _, c in ipairs(cands) do
             local key = c.lvl <= level and "best" or "soon"
             if not row[key] and not taken[c.id] then
@@ -390,10 +442,10 @@ function LV.Rows(level)
                 for _, t in ipairs(targets(c, e, cls)) do if t == inv then ok = true end end
                 local worn = false
                 for _, t in ipairs(INV[c.slot] or {}) do if e[t].id == c.id then worn = true end end
-                if ok and not worn then
-                    local g = c.score - baseFor(c, inv, e)
+                local b = ok and not worn and baseFor(c, inv, e)
+                if b then
+                    local g = c.score - b
                     if g > 0.05 then
-                        local b = baseFor(c, inv, e)
                         local r = {}
                         for k, v in pairs(c) do r[k] = v end
                         r.gain, r.pct = g, b > 0 and g / b * 100 or nil
@@ -470,8 +522,9 @@ function LV.SlotList(inv, level, n, cands)
         local fits, worn = false, false
         for _, t in ipairs(targets(c, e, cls)) do if t == inv then fits = true end end
         for _, t in ipairs(INV[c.slot] or {}) do if e[t].id == c.id then worn = true end end
-        if fits and not worn then
-            local b = baseFor(c, inv, e)
+        local b = fits and not worn and baseFor(c, inv, e)
+        if fits and not worn and not b then break end -- the worn item is not loaded yet: no gains to show
+        if b then
             local g = c.score - b
             if g <= 0.05 then break end -- sorted by score: nothing further down beats the worn item
             local r = {}
@@ -484,6 +537,22 @@ function LV.SlotList(inv, level, n, cands)
     return out
 end
 
+-- loot rolls (Rolls.lua): a candidate for an item link, scored with the link's own stats (random suffix) and weights `w` (nil: yours).
+-- -> candidate | nil (the item table does not know it) ; nil, true while the client is still loading the link (wait, never score 0)
+function LV.LinkCand(link, w)
+    local id = idOf(link)
+    local rec = id and LV.DB()[id]
+    if not rec then return nil end
+    local st, unknown = statsOf(link, rec)
+    if unknown then return nil, true end
+    return { id = id, slot = rec.slot, lvl = rec.lvl, kind = rec.kind, classes = rec.classes, stats = st, score = score(st, rec.slot, w or LV.Weights()) }
+end
+-- the default weights of talent tree `spec` ("Restoration") of your class, nil when it is not one of its trees (off-spec gear sets)
+function LV.SpecWeights(spec)
+    local cls = LV.PlayerClass()
+    for i, name in ipairs(TREES[cls] or {}) do if name == spec then return DEFAULTS[(ROLE[cls] or ROLE.warrior)[i] or "melee"] end end
+end
+
 -- gain for bag highlight / loot border: >0 when the item is an upgrade you can wear now
 function LV.UpgradeGain(id)
     local rec = id and LV.DB()[id]
@@ -492,9 +561,8 @@ function LV.UpgradeGain(id)
     return g and g > 0.05 and g or nil
 end
 
----------------------------------------------------------------- Upgrades tab
-local T = { flat = {} }
-local GREEN, GOLD, GREY = { 0.2, 1, 0.2 }, { 1, 0.82, 0 }, { 0.6, 0.6, 0.6 }
+---------------------------------------------------------------- Gear Planner rows
+local T = {}
 
 -- flat list: a row per slot (best now; an expanded slot adds its top 5), then a "Soon" header and a row per slot with a soon item
 function LV.Flat(rows, level, expanded)
@@ -532,51 +600,10 @@ local function candSub(c)
     return s
 end
 
-local function inPlanSet(id)
-    local p = _G.TorporSimDB and _G.TorporSimDB.plan
-    for _, v in pairs(p and p.set or {}) do if v == id then return true end end
-end
+LV.ValueText, LV.CandSub = valueText, candSub -- the Gear Planner's rows (Planner.lua)
 
-local function rowData(it)
-    if it.kind == "header" then return { header = it.text, headerColor = it.note and GREY or nil } end
-    local r = it.row
-    if it.kind == "cand" then
-        local c = it.cand
-        return { tag = "", right = c.id, rightTwoHand = c.slot == "twoHand" or nil, left = r.equippedId, leftText = "-", rightStar = inPlanSet(c.id), gain = valueText(c.gain, c.pct),
-            gainColor = GREEN, sub = candSub(c), status = c.loc and "bags" or nil }
-    end
-    if it.kind == "soon" then
-        local s = r.soon
-        return { tag = r.slotName, tagColor = GREY, left = r.equippedId, leftText = "-", right = s.id, rightTwoHand = s.slot == "twoHand" or nil, rightStar = inPlanSet(s.id),
-            gain = valueText(s.gain, s.pct), gainColor = GREEN, sub = string.format(L["level %s"], (s.est and "~" or "") .. s.lvl) .. " · " .. candSub(s) }
-    end
-    local d = { tag = r.slotName, tagColor = r.best and GREEN or GREY, left = r.equippedId, rightTwoHand = r.best and r.best.slot == "twoHand" or nil, leftText = "-", leftStar = r.equippedId and inPlanSet(r.equippedId) }
-    if r.best then
-        d.right, d.gain, d.gainColor, d.sub = r.best.id, valueText(r.best.gain, r.best.pct), GREEN, candSub(r.best)
-        d.rightStar = inPlanSet(r.best.id)
-        if r.best.loc then d.status = "bags" end
-    else d.gain, d.gainColor, d.sub = L["No upgrade"], GOLD, L["Nothing better at your level"] end
-    d.onClick = function() -- expand / fold the slot's top 5
-        local ui = _G.TorporSimDB and _G.TorporSimDB.ui
-        if type(ui) ~= "table" then return end
-        ui.lvExpanded = type(ui.lvExpanded) == "table" and ui.lvExpanded or {}
-        local k = tostring(r.slot)
-        ui.lvExpanded[k] = (not ui.lvExpanded[k]) or nil
-        LV.TabRefresh()
-    end
-    return d
-end
-
-function LV.TabRefresh()
-    if not T.list then return end
-    local level = LV.PlayerLevel()
-    local _, label = LV.Weights()
-    T.head:SetText(string.format(L["Level %d · %s · %s · bags and bank included · click a slot for more"], level, LV.SpecName(), label))
-    local ui = _G.TorporSimDB and _G.TorporSimDB.ui
-    T.flat = LV.Flat(LV.Rows(level), level, type(ui) == "table" and ui.lvExpanded or nil)
-    T.list.update(#T.flat)
-    T.count = nil
-end
+-- the Gear Planner page (Planner.lua draws it)
+function LV.TabRefresh() T.count = nil; if ns.Planner and ns.Planner.Refresh then ns.Planner.Refresh() end end
 
 -- upgrades you can wear at your level (page list count); cached until gear, bags or the plan change
 function LV.Count()
@@ -589,24 +616,6 @@ function LV.Count()
     return T.count
 end
 
-local function buildTab(pane)
-    local P = ns.Panels
-    local Th = ns.Theme
-    T.head = Th.Text(pane, "", Th.C.muted); T.head:SetPoint("TOPLEFT", 4, -4); T.head:SetPoint("RIGHT", -22, 0); T.head:SetWordWrap(false)
-    -- column headers over the current item and the upgrade (positions follow the row width)
-    local now, up = Th.Heading(pane, L["Now"], 10), Th.Heading(pane, L["Upgrade"], 10)
-    local function place()
-        local w = tonumber(pane:GetWidth()) or 0
-        local c = P.Columns((w > 300 and w or 574) - 22, true)
-        now:ClearAllPoints(); now:SetPoint("TOPLEFT", c.x1, -20)
-        up:ClearAllPoints(); up:SetPoint("TOPLEFT", c.x2, -20)
-    end
-    place()
-    if pane.HookScript then pane:HookScript("OnSizeChanged", place) end
-    T.list = P.NewList(pane, "TorporSimLevelScroll", 8, 36, function(p) return P.Row(p) end,
-        function(b, i) b:Set(rowData(T.flat[i])) end, 0, -34, 552).fill(22, 0)
-end
-
 ---------------------------------------------------------------- events
 if ns.On then
     local function drop() invalidate(); T.count = nil end
@@ -616,13 +625,14 @@ if _G.CreateFrame then
     local f = _G.CreateFrame("Frame")
     local bankOpen, scanDue = false, false
     for _, e in ipairs({ "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP",
-        "CHARACTER_POINTS_CHANGED" }) do f:RegisterEvent(e) end
+        "CHARACTER_POINTS_CHANGED", "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT" }) do pcall(f.RegisterEvent, f, e) end
     f:SetScript("OnEvent", Guard("Level.OnEvent", function(_, ev, arg1)
         if ev == "BANKFRAME_OPENED" then bankOpen = true; LV.ScanBank(); invalidate()
         elseif ev == "BANKFRAME_CLOSED" then bankOpen = false
         elseif ev == "PLAYER_LEVEL_UP" then levelOverride = tonumber(NS(arg1)); invalidate()
             if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
         elseif ev == "CHARACTER_POINTS_CHANGED" then invalidate() -- talents pick the default weights
+        elseif ev == "GET_ITEM_INFO_RECEIVED" or ev == "ITEM_DATA_LOAD_RESULT" then LV.OnItemLoaded(tonumber(NS(arg1)))
         elseif bankOpen then -- a burst of bag events scans the bank once
             local T = _G.C_Timer
             if not (T and T.After) then LV.ScanBank(); invalidate()
@@ -631,4 +641,4 @@ if _G.CreateFrame then
     end))
 end
 local U = ns.UI
-if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("level", L["Gear Planner"], buildTab, LV.TabRefresh, LV.Count) end
+if U and U.AddTab and ns.Panels and ns.Panels.NewList then U.AddTab("level", L["Gear Planner"], function(pane) ns.Planner.Build(pane) end, LV.TabRefresh, LV.Count) end

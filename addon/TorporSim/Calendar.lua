@@ -47,6 +47,10 @@ local function scan()
                         if seq == "END" then open[title] = nil end
                     else
                         cur1 = { title = title, kind = kindOf(title, e.calendarType), start = s, ["end"] = f, icon = e.iconTexture }
+                        if cur1.kind == "pvp" and type(K.GetHolidayInfo) == "function" then -- the holiday text (Call to Arms: the honor bonus, if it says)
+                            local okH, h = pcall(K.GetHolidayInfo, off, day.day, i)
+                            if okH and type(h) == "table" and type(h.description) == "string" then cur1.desc = h.description:sub(1, 200) end
+                        end
                         out[#out + 1] = cur1
                         open[title] = (seq == "START" or seq == "ONGOING") and cur1 or nil
                     end

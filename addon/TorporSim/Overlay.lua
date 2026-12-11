@@ -160,6 +160,9 @@ function O.ClearLoot() for btn in pairs(borders) do setBorder(btn, false) end en
 local rollText = setmetatable({}, { __mode = "k" })
 function O.RefreshRoll(frame)
     if not frame or not _G.GetLootRollItemLink then return end
+    -- John's badge (Rolls.lua) says it all, plan rank included: no second line then
+    local john = ns.Rolls and pc(ns.Rolls.Paint, frame)
+    if john then if rollText[frame] then rollText[frame]:SetText("") end return end
     local id = idOf(pc(_G.GetLootRollItemLink, frame.rollID))
     local fs = rollText[frame]
     if not fs then

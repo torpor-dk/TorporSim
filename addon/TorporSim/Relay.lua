@@ -177,6 +177,8 @@ function R.SendExport(force)
     if count(r.pending) >= R.MAX_PENDING then return false, "waiting for the site" end
     local okj, export = pcall(function() return ns.JsonDecode(ns.BuildExport({})) end)
     if not okj or type(export) ~= "table" then return false, "export" end
+    export.personal = nil -- Personal.lua: only TorporSync's own upload carries it, never blobs through guildmates
+    export.wants = nil -- Rolls.lua: the same for the items you want
     local d, f, n = R.Delta(export, r.sent)
     if n == 0 then return false, "nothing new" end
     local payload, bid = seal({ v = 1, kind = "export", ts = t, base = next(r.sent) == nil, d = d })

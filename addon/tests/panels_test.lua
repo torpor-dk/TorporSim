@@ -161,7 +161,7 @@ end
 -- Upgrades tab (Level.lua): builds and renders without errors (UI swallows build errors into geterrorhandler)
 function T.test_upgrades_tab_builds_and_renders()
     local ns = setup({ [1] = 12002 })
-    for _, f in ipairs({ "Overlay", "Data", "Level", "Raid" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
+    for _, f in ipairs({ "Overlay", "Data", "Level", "Raid", "ArmoryView", "Planner" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
     local errs = {}
     _G.geterrorhandler = function() return function(e) errs[#errs + 1] = e end end
     _G.UnitLevel = function() return 24 end

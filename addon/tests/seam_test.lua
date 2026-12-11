@@ -11,7 +11,7 @@ end
 
 function T.test_toc_order_and_savedvariables()
     local files, text = toc()
-    assert(table.concat(files, ",") == "Json,Theme,Log,Settings,Calendar,Session,Tips,Progress,Export,Track,Import,Wanted,UI,Panels,Overlay,Data,Level,Raid,BiS,Tracker,Chars,TalentData,TalentSpellIDs,Talents,Professions,Queue,Attune,Way,Guide,AH,Guild,War,All,Orders,Zones,Where,Ed25519,Crypto,Codec,Consent,Comm,SiteKey,Updates,Relay,Strip,Marks,John,GuildData,GuildTabs,Plugin", table.concat(files, ","))
+    assert(table.concat(files, ",") == "Compat,Diagnostics,Json,Theme,Log,Settings,Calendar,Session,Tips,Progress,Export,Track,Import,Wanted,UI,Panels,Overlay,Data,Level,Raid,BiS,Tracker,Awards,RunCard,History,Chars,TalentData,TalentSpellIDs,Talents,Professions,Queue,Attune,Way,Guide,AH,Imported,PriceHistory,PriceRule,Market,Tooltip,AuctionTools,Craft,Crafts,Disenchant,Guild,War,All,Orders,Shop,Browse,Favor,Books,Sell,MarketStats,Ledger,LedgerView,Butler,Transfer,Farms,Zones,Where,Ed25519,Crypto,Codec,Consent,Comm,SiteKey,Updates,Activity,LevelUp,Trail,TrailEvents,Positions,FightReplay,GuildPrices,Journey,FlightTimer,Fights,Calls,Relay,Strip,Marks,John,GuildData,JournalArt,Rep,Journal,JournalView,GuildTabs,ArmoryView,Armory,Planner,GearSets,Personal,MyLists,DropTable,GuildChat,Plugin,Dump,Rolls", table.concat(files, ","))
     assert(text:find("## SavedVariables: TorporSimDB", 1, true), "SavedVariables missing")
     assert(text:find("## SavedVariablesPerCharacter: TorporSimCharDB", 1, true), "per-character tabs need TorporSimCharDB")
     assert(text:find("## X-License: GPL-3.0-or-later", 1, true), "license line")

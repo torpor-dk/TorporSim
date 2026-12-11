@@ -50,7 +50,7 @@ function B.Progress(list)
         if id then eq[id] = true end
     end
     local bag, bank = {}, {} -- "bank": in the bank cache and not in your bags
-    for _, it in ipairs(ns.ScanContainers and ns.ScanContainers(0, _G.NUM_BAG_SLOTS or 4, "bag") or {}) do bag[it.id] = true end
+    for _, it in ipairs(ns.ScanContainers and ns.ScanContainers(ns.BagIDs(), "bag") or {}) do bag[it.id] = true end
     local db = _G.TorporSimDB
     local ok, me = pcall(function() return (_G.UnitName("player") or "?") .. "-" .. (_G.GetRealmName() or "?") end)
     local cache = ok and type(db) == "table" and type(db.bank) == "table" and db.bank[me]

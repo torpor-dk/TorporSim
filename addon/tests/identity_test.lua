@@ -43,7 +43,7 @@ function T.test_char_and_raid_export_identity()
     -- an old-style realm name keeps working: realm stays the name, no surname
     ns = setup()
     out = ns.BuildExport({})
-    assert(out:find('"name":"Torpor","race"', 1, true) and out:find('"realm":"Realm","realmName":"Realm"', 1, true), out)
+    assert(out:find('"name":"Torpor","personal":false,"race"', 1, true) and out:find('"realm":"Realm","realmName":"Realm"', 1, true), out)
 end
 
 function T.test_ah_export_identity()

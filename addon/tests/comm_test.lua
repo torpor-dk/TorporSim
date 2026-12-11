@@ -98,6 +98,17 @@ function T.test_send_requires_consent_and_a_guild()
     eq(select(2, ns2.Comm.Send("H", "4.15.0;;0")), "no guild")
 end
 
+-- release review 2026-12-11: frames queued (combat, instance) before a No never leave after it: consent is checked again when a frame is sent
+function T.test_queued_frames_drop_after_consent_is_withdrawn()
+    local ns = F.setup(); local C = ns.Comm
+    ns.Consent.Set("net", true)
+    for i = 1, 3 do assert(C.Send("U", "p" .. i, { prio = "BULK" })) end
+    F.combat = true; eq(C.Pump(1000), 0, "held in combat")
+    ns.Consent.Set("net", false); F.combat = false
+    eq(C.Pump(1010), 0, "nothing goes out after the No"); eq(#F.sent, 0)
+    eq(C.QueueSize(), 0, "the held frames are dropped")
+end
+
 function T.test_guild_only_sender_check()
     local ns = F.setup(); local C = ns.Comm
     local hello = "1|H|abcd1234|1|1|9.9.9;;0"
@@ -184,7 +195,7 @@ function T.test_first_run_consent_prompt_once_out_of_combat()
     assert(not Co.Get("net"), "no answer yet is not a yes")
     F.popups[1].dlg.OnAccept()
     assert(Co.Get("net")); assert(Co.Answered("net"))
-    local ns2 = F.setup(); ns2.Consent.Ask("net"); F.popups[1].dlg.OnCancel()
+    local ns2 = F.setup(); ns2.Consent.Ask("net"); F.popups[1].dlg.OnCancel(nil, nil, "clicked")
     assert(not ns2.Consent.Get("net")); assert(ns2.Consent.Answered("net")); assert(not ns2.Consent.Ask("net"), "a No is not asked again")
     assert(not ns2.Consent.Set("bogus", true), "unknown question")
     ns2.Consent.Command("net on"); assert(ns2.Consent.Get("net"), "/tsim comms net on")

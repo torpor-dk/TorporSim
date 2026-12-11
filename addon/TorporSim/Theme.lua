@@ -92,6 +92,26 @@ end
 local function color(fs, c) c = type(c) == "string" and T.C[c] or c or T.C.text; fs:SetTextColor(c[1], c[2], c[3]) end
 T.SetColor = color
 
+-- a page render that never runs inside itself. The game can fire OnSizeChanged while a render reads a size (a card's GetWidth):
+-- the hook's render then ran mid-render, both drew from the same pools, and the outer one's frames at the old width stayed as a
+-- second copy of every card (columns 2-3 shifted). A call during the render now reruns it at the end with the last args.
+function T.Serial(fn)
+    local busy, again
+    return function(...)
+        if busy then again = { n = select("#", ...), ... }; return end
+        busy = true
+        local args, ok, err, runs = { n = select("#", ...), ... }, true, nil, 0
+        repeat -- ponytail: at most 3 runs per call, a render that always resizes its pane stops there
+            again, runs = nil, runs + 1
+            ok, err = pcall(fn, unpack(args, 1, args.n))
+            args = again or args
+        until not (ok and again) or runs >= 3
+        busy = false
+        if not ok then error(err, 0) end
+        return err
+    end
+end
+
 -- flat backdrop: 1 px edge. The frame must inherit "BackdropTemplate" (or be a pre-9.0 frame with SetBackdrop).
 function T.Backdrop(f, bg, edge)
     if not (f and f.SetBackdrop) then return f end
@@ -148,6 +168,7 @@ function T.Section(parent, text, x, y)
 end
 
 -- flat button; primary = red fill with a gold edge and white text (the site's .primary), else card2 with a border edge
+T.isLabelSetter = setmetatable({}, { __mode = "k" })
 function T.Button(parent, label, w, onClick, primary, h)
     local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
     b:SetSize(w or 100, h or 22)
@@ -155,19 +176,27 @@ function T.Button(parent, label, w, onClick, primary, h)
     local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     fs:SetPoint("CENTER"); color(fs, primary and T.C.white or T.C.text)
     b:SetFontString(fs)
+    -- the label always on our font string too (owner 2026-12-09: pooled List buttons showed as blank red boxes): a button whose
+    -- state changes can drop the native text, so SetText writes both and the state hooks put it back
+    local native = b.SetText
+    if T.isLabelSetter[native] then native = nil end -- a fake frame that shares its methods: no second wrap
+    local function setText(self, t) b._label = t or ""; if native then pcall(native, self, b._label) end; if fs ~= b then fs:SetText(b._label); fs:Show() end end
+    T.isLabelSetter[setText] = true
+    b.SetText = setText
+    function b.GetText() return b._label end
     b:SetText(label or "")
     local hl = T.Fill(b, { 1, 1, 1, 0.08 }, "HIGHLIGHT"); hl:SetAllPoints()
     b:SetScript("OnEnter", function(self)
         if self.tip and _G.GameTooltip then
-            _G.GameTooltip:SetOwner(self, "ANCHOR_TOP"); _G.GameTooltip:AddLine(self.tip, 1, 1, 1, true); _G.GameTooltip:Show()
+            _G.GameTooltip:SetOwner(self, "ANCHOR_TOP"); for line in tostring(self.tip):gmatch("[^\n]+") do _G.GameTooltip:AddLine(line, 1, 1, 1, true) end; _G.GameTooltip:Show() -- a "\n" tip: one line each
         end
     end)
     b:SetScript("OnLeave", function() if _G.GameTooltip then _G.GameTooltip:Hide() end end)
     if onClick then b:SetScript("OnClick", onClick) end
     -- dim when disabled (SetEnabled/Disable are native; the text colour follows)
     if b.HookScript then
-        b:HookScript("OnDisable", function() color(fs, T.C.muted) end)
-        b:HookScript("OnEnable", function() color(fs, primary and T.C.white or T.C.text) end)
+        b:HookScript("OnDisable", function() color(fs, T.C.muted); if fs ~= b then fs:SetText(b._label or ""); fs:Show() end end)
+        b:HookScript("OnEnable", function() color(fs, primary and T.C.white or T.C.text); if fs ~= b then fs:SetText(b._label or ""); fs:Show() end end)
     end
     return b
 end
@@ -186,6 +215,37 @@ function T.Bar(parent, w, h)
         fill:SetVertexColor(c[1], c[2], c[3], 1)
     end
     return f
+end
+
+-- THE money formatter (owner 2026-12-09: gold, silver and copper colours on every price). Each part coloured whole:
+-- "|cffF0B93855g|r |cffC7C7CF43s|r |cffC8834B85c|r". Plain text (chat lines, edit boxes) stays with Orders.Money.
+T.COIN = { g = "F0B938", s = "C7C7CF", c = "C8834B" }
+local function part(n, k) return "|cff" .. T.COIN[k] .. n .. k .. "|r" end
+-- 554385 -> "55g 43s 85c"; zero parts are left out
+function T.Coin(c)
+    c = math.floor(tonumber(c) or 0)
+    local neg = c < 0
+    if neg then c = -c end
+    local g, s, k = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+    local t = {}
+    if g > 0 then t[#t + 1] = part(g, "g") end
+    if g >= 10 then k = 0 end -- owner 2026-12-11: from 10g the copper is noise
+    if s > 0 or (g > 0 and k > 0) then t[#t + 1] = part(s, "s") end
+    if k > 0 or #t == 0 then t[#t + 1] = part(k, "c") end
+    return (neg and "-" or "") .. table.concat(t, " ")
+end
+-- short form for tables and labels: 484000 -> "48.4g" (from 100g: "123g"), 1400 -> "14s", 86 -> "86c"
+function T.CoinShort(c)
+    c = math.floor(tonumber(c) or 0)
+    local neg = c < 0
+    if neg then c = -c end
+    local t
+    if c >= 1000000 then t = part(math.floor(c / 10000 + 0.5), "g")
+    elseif c >= 10000 then t = part(string.format("%.1f", c / 10000), "g")
+    elseif c >= 1000 or c % 100 < 10 then t = part(math.floor(c / 100), "s")
+    elseif c >= 100 then t = part(string.format("%.1f", math.floor(c / 10) / 10), "s") -- 150 -> "1.5s", not "1s" (owner: Vendor 1s vs 1s 50c)
+    else t = part(c, "c") end
+    return (neg and "-" or "") .. t
 end
 
 -- a 2-3 px crimson edge on one side of a frame (active page marker, card top edge)
@@ -312,33 +372,90 @@ function T.FadeIn(f, reduce)
     f.fadeAG:Stop(); f.fadeAG:Play()
 end
 
--- toast: top centre 320x56, fades in 0.2 s, holds 4 s, fades out 0.4 s (AnimationGroup, no OnUpdate); reduce = no animation, plain timer
-function T.Toast(title, text, reduce)
-    if not _G.CreateFrame then return end
-    local f = T.toast
-    if not f then
-        f = T.Panel(_G.UIParent, T.C.bg, T.C.border)
-        f:SetSize(320, 56); f:SetPoint("TOP", _G.UIParent, "TOP", 0, -120); f:SetFrameStrata("DIALOG"); f:EnableMouse(false)
-        T.Accent(f, "LEFT", 3)
-        f.title = T.Heading(f, "", 12); f.title:SetPoint("TOPLEFT", 12, -8); f.title:SetPoint("RIGHT", -8, 0)
-        f.text = T.Text(f, "", T.C.muted); f.text:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -4); f.text:SetPoint("RIGHT", -8, 0); f.text:SetWordWrap(true)
-        if f.CreateAnimationGroup then
-            local ag = f:CreateAnimationGroup()
-            local a1 = ag:CreateAnimation("Alpha"); a1:SetFromAlpha(0); a1:SetToAlpha(1); a1:SetDuration(0.2); a1:SetOrder(1)
-            local a2 = ag:CreateAnimation("Alpha"); a2:SetFromAlpha(1); a2:SetToAlpha(0); a2:SetStartDelay(4); a2:SetDuration(0.4); a2:SetOrder(2)
-            ag:SetScript("OnFinished", function() f:Hide() end)
-            f.ag = ag
-        end
-        T.toast = f
+---------------------------------------------------------------- owner art: page and role icons
+T.MEDIA = "Interface\\AddOns\\TorporSim\\Media\\"
+-- tab key -> Media/page_<name>.tga; a key without an entry (or an unknown one) has no icon. guild* keys not listed use the guild icon.
+local PAGE_ICON = { where = "map", map = "map", guildmap = "map", trail = "map", journey = "journey", settings = "settings",
+    gear = "gear", level = "gear", ["liste"] = "droplist", io = "importexport", talents = "talents",
+    gdungeons = "dungeons", gtalents = "talents", glevel = "levelling", gchallenges = "challenges", gachievements = "achievements",
+    gcalendar = "calendar", guild = "guild", gchat = "guild", market = "market", orders = "orders", chars = "characters", attune = "attunements", bis = "bis",
+    gsets = "gear", sets = "bis", rep = "achievements", squests = "journey" }
+function T.PageIcon(key)
+    key = tostring(key or "")
+    local n = PAGE_ICON[key] or (key:find("^guild") and "guild")
+    return n and (T.MEDIA .. "page_" .. n .. ".tga") or nil
+end
+
+-- UnitGroupRolesAssigned value -> Media/role_<name>.tga; "NONE" and anything else -> nil
+local ROLE = { TANK = "tank", HEALER = "healer", DAMAGER = "dps", DPS = "dps" }
+function T.RoleIcon(role) local n = ROLE[tostring(role or ""):upper()]; return n and (T.MEDIA .. "role_" .. n .. ".tga") or nil end
+-- inline texture escape for text lines ("" when the role is unknown)
+function T.RoleTag(role, size) local p = T.RoleIcon(role); return p and ("|T" .. p .. ":" .. (size or 14) .. "|t ") or "" end
+
+---------------------------------------------------------------- toasts: stacked top centre, max 3, gone after 6 s, click dismisses
+T.TOAST_MAX, T.TOAST_SECS, T.TOAST_W, T.TOAST_H, T.TOAST_ICON = 3, 6, 320, 80, 26
+T.toasts, T.toastFrames = {}, {}
+local function toastLayout()
+    for i, e in ipairs(T.toasts) do
+        if e.frame then e.frame:ClearAllPoints(); e.frame:SetPoint("TOP", _G.UIParent, "TOP", 0, -120 - (i - 1) * (T.TOAST_H + 4)) end
     end
-    f.title:SetText(title or ""); f.text:SetText(text or "")
-    f:SetAlpha(1); f:Show()
-    f.gen = (f.gen or 0) + 1
-    local gen = f.gen
-    if f.ag then f.ag:Stop() end
-    if f.ag and not reduce then f.ag:Play()
-    elseif _G.C_Timer and _G.C_Timer.After then _G.C_Timer.After(4.5, function() if f.gen == gen then f:Hide() end end) end
+end
+function T.ToastRemove(e)
+    for i, x in ipairs(T.toasts) do
+        if x == e then
+            table.remove(T.toasts, i)
+            if e.frame then e.frame:Hide(); e.frame.entry = nil end
+            toastLayout()
+            return true
+        end
+    end
+    return false
+end
+local function toastFrame()
+    for _, f in ipairs(T.toastFrames) do if not f.entry then return f end end
+    local f = _G.CreateFrame("Button", nil, _G.UIParent)
+    f:SetSize(T.TOAST_W, T.TOAST_H); f:SetFrameStrata("DIALOG")
+    f.bg = f:CreateTexture(nil, "BACKGROUND"); f.bg:SetAllPoints(); f.bg:SetTexture(T.MEDIA .. "toast_bg.tga")
+    -- toast_bg.tga has its icon ring centred at 76,64 of 512x128 (inner ~50 px): the icon sits in its middle, text right of the ring
+    f.icon = f:CreateTexture(nil, "ARTWORK"); f.icon:SetSize(T.TOAST_ICON, T.TOAST_ICON)
+    f.icon:SetPoint("CENTER", f, "LEFT", math.floor(T.TOAST_W * 76 / 512 + 0.5), 0)
+    local tx = math.floor(T.TOAST_W * 118 / 512 + 0.5)
+    f.title = T.Heading(f, "", 12); f.title:SetPoint("TOPLEFT", tx, -18); f.title:SetPoint("RIGHT", -16, 0); f.title:SetJustifyH("LEFT")
+    f.text = T.Text(f, "", T.C.white); f.text:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -4); f.text:SetPoint("RIGHT", -16, 0)
+    f.text:SetJustifyH("LEFT"); f.text:SetWordWrap(true)
+    f:SetScript("OnClick", function(self) if self.entry then T.ToastRemove(self.entry) end end)
+    if f.CreateAnimationGroup then
+        local ag = f:CreateAnimationGroup()
+        local a1 = ag:CreateAnimation("Alpha"); a1:SetFromAlpha(0); a1:SetToAlpha(1); a1:SetDuration(0.2); a1:SetOrder(1)
+        local a2 = ag:CreateAnimation("Alpha"); a2:SetFromAlpha(1); a2:SetToAlpha(0); a2:SetStartDelay(T.TOAST_SECS - 0.6); a2:SetDuration(0.4); a2:SetOrder(2)
+        f.ag = ag
+    end
+    T.toastFrames[#T.toastFrames + 1] = f
     return f
+end
+-- shows a toast (title, text, reduce-motion, icon texture path); newest at the top of the stack, the 4th oldest goes. -> entry | nil without frames
+function T.Toast(title, text, reduce, icon)
+    if not (_G.CreateFrame and _G.UIParent) then return end
+    while #T.toasts >= T.TOAST_MAX do T.ToastRemove(T.toasts[#T.toasts]) end
+    local f = toastFrame()
+    local e = { title = title or "", text = text or "", icon = icon, frame = f }
+    f.entry = e
+    f.title:SetText(e.title); f.text:SetText(e.text)
+    if icon then f.icon:SetTexture(icon); f.icon:Show() else f.icon:Hide() end
+    f:SetAlpha(1); f:Show()
+    table.insert(T.toasts, 1, e)
+    toastLayout()
+    if f.ag then f.ag:Stop(); if not reduce then f.ag:Play() end end
+    if _G.C_Timer and _G.C_Timer.After then _G.C_Timer.After(T.TOAST_SECS, function() T.ToastRemove(e) end) end
+    return e
+end
+-- a transient notice: a toast, or a chat line when the "toasts" setting is off (or no frames exist)
+function T.Notice(title, text, icon)
+    local S = _G.TorporSim and _G.TorporSim.Settings
+    local get = S and S.Get
+    if (not get or get("toasts")) and T.Toast(title, text, get and get("reduceMotion"), icon) then return true end
+    pcall(print, "|cffF0B938TorporSim:|r " .. tostring(title or "") .. (text and text ~= "" and (": " .. text) or ""))
+    return false
 end
 
 return T

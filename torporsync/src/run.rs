@@ -31,12 +31,30 @@ pub fn addons(wow: &Path) -> PathBuf {
     wow.join("Interface").join("AddOns")
 }
 
+/// Write Sync.lua; the signed updates (and the member's own lists) are fetched at most every 10 minutes (and on the first call), or now when `fresh` (an order went up:
+/// the next /reload should list it). A failed fetch is logged and keeps the updates already in the file.
+fn write_sync(api: &Api, dirs: &Dirs, wow: &Path, acked: &[String], fresh: bool) -> Result<()> {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let due = {
+        let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        let due = fresh || l.is_none_or(|t| t.elapsed() >= Duration::from_secs(600));
+        if due {
+            *l = Some(std::time::Instant::now());
+        }
+        due
+    };
+    let ups = if due { api.updates().map_err(|e| dirs.log(&format!("site updates: {e}"))).ok() } else { None };
+    // the member's own Shopping / Plan-to-sell lists (mylists.rs), on the same schedule; a failed fetch keeps the file's
+    let lists = if due { crate::mylists::fetch(api).map_err(|e| dirs.log(&format!("my lists: {e}"))).ok() } else { None };
+    inbox::write_sync_lists(&addons(wow), acked, ups.as_deref(), lists.as_deref())
+}
+
 pub fn run(dirs: Dirs, wow: PathBuf) -> Result<()> {
     let token = dirs.token_get().ok_or_else(|| anyhow::anyhow!("not linked: run `torporsync link` first"))?;
     let api = Arc::new(Api::new(&dirs.api(), Some(token)));
     let dirs = Arc::new(dirs);
     inbox::install(&addons(&wow))?;
-    inbox::write_sync(&addons(&wow), &[])?;
+    write_sync(&api, &dirs, &wow, &[], false)?;
     dirs.log(&format!("running against {}", wow.display()));
     let mut hs = vec![];
     {
@@ -57,6 +75,28 @@ pub fn run(dirs: Dirs, wow: PathBuf) -> Result<()> {
         hs.push(thread::spawn(move || shot_loop(&api, &dirs, &wow)));
     }
     {
+        // the guild master price history: at start, then every 6 hours (the addon reads it at the next /reload)
+        let (api, dirs, wow) = (api.clone(), dirs.clone(), wow.clone());
+        hs.push(thread::spawn(move || loop {
+            match crate::prices::sync_master(&api, &dirs, &addons(&wow)) {
+                Ok(n) => dirs.log(&format!("price master: {n} bytes")),
+                Err(e) => dirs.log(&format!("price master: {e}")),
+            }
+            thread::sleep(Duration::from_secs(6 * 3600));
+        }));
+    }
+    {
+        // the guild's wants (consent "wants"): at start, then every hour (the addon's loot roll advice reads them at the next /reload)
+        let (api, dirs, wow) = (api.clone(), dirs.clone(), wow.clone());
+        hs.push(thread::spawn(move || loop {
+            match crate::wants::sync(&api, &dirs, &addons(&wow)) {
+                Ok(n) => dirs.log(&format!("guild wants: {n} bytes")),
+                Err(e) => dirs.log(&format!("guild wants: {e}")),
+            }
+            thread::sleep(Duration::from_secs(3600));
+        }));
+    }
+    {
         let (api, dirs, wow) = (api.clone(), dirs.clone(), wow.clone());
         hs.push(thread::spawn(move || answer_loop(&api, &dirs, &wow, 25)));
     }
@@ -67,14 +107,38 @@ pub fn run(dirs: Dirs, wow: PathBuf) -> Result<()> {
 }
 
 fn up_loop(api: &Api, dirs: &Dirs, wow: &Path) {
-    let go = |p: &Path| match up::upload_file(api, dirs, p, &api::backoff()[..4]) {
-        Ok((n, acked)) => {
-            if n > 0 {
-                dirs.log(&format!("uploaded {n} character export(s)"));
+    let last_activity = std::cell::Cell::new(None);
+    let trail = std::cell::RefCell::new(crate::trail::TrailState::load(dirs));
+    let journey = std::cell::RefCell::new(crate::journey::JourneyState::load(dirs));
+    let runs = std::cell::RefCell::new(crate::runs::RunsState::load(dirs));
+    let pos = std::cell::RefCell::new(crate::positions::PosState::default());
+    let orders_done = std::cell::RefCell::new(std::collections::HashSet::new());
+    let go = |p: &Path| {
+        let orders = crate::orders::post_orders(api, dirs, wow, &mut orders_done.borrow_mut());
+        let fresh = orders.iter().any(|a| a.starts_with("o."));
+        match up::upload_file(api, dirs, p, &api::backoff()[..4]) {
+            Ok((n, acked)) => {
+                if n > 0 {
+                    dirs.log(&format!("uploaded {n} character export(s)"));
+                }
+                let _ = write_sync(api, dirs, wow, &[orders, acked].concat(), fresh);
             }
-            let _ = inbox::write_sync(&addons(wow), &acked);
+            Err(e) => {
+                dirs.log(&format!("up-sync {}: {e}", p.display()));
+                if !orders.is_empty() {
+                    let _ = write_sync(api, dirs, wow, &orders, fresh);
+                }
+            }
         }
-        Err(e) => dirs.log(&format!("up-sync {}: {e}", p.display())),
+        let mut l = last_activity.get();
+        up::post_activity(api, dirs, wow, &mut l);
+        last_activity.set(l);
+        crate::trail::post_trail(api, dirs, wow, &mut trail.borrow_mut());
+        crate::journey::post_journey(api, dirs, wow, &mut journey.borrow_mut());
+        crate::runs::post_runs(api, dirs, wow, &mut runs.borrow_mut());
+        crate::positions::post_positions(api, dirs, wow, &mut pos.borrow_mut());
+        crate::prices::post_prices(api, dirs, wow);
+        crate::farms::post_farms(api, dirs, wow);
     };
     for p in up::saved_variable_files(wow) {
         go(&p);

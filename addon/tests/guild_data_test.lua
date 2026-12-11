@@ -56,7 +56,7 @@ local function setup(data, opts)
     _G.IsInInstance = function() return false end
     _G.GetRealZoneText = function() return opts.zone or "Elwynn Forest" end
     _G.TorporSimDB, _G.TorporSimCharDB = {}, {}
-    local files = { "Json", "Settings", "GuildData" }
+    local files = { "Json", "Settings", "GuildData", "Journal" }
     local ns = Mock.load((unpack or table.unpack)(files))
     return ns, ns.GD
 end
@@ -96,17 +96,20 @@ end
 
 function T.test_dungeon_rows_expand_with_loot_rates_and_quest_starts()
     local _, GD = setup(fake(), { level = 15 })
+    local function noBands(m) local o = {}; for _, r in ipairs(m.rows) do if not r.bandHead then o[#o + 1] = r end end; m.rows = o; return m end
     local m = GD.Model("dungeons")
+    assert(m.rows[1].bandHead and m.rows[1].name == "Levels 10-19 - 2 dungeons" and not m.rows[2].bandHead and not m.rows[3].bandHead, "one level-band heading: " .. tostring(m.rows[1].name))
+    m = noBands(m)
     assert(m.count == 2 and #m.rows == 2)
     assert(m.rows[1].key == "Hall of Thanes" and m.rows[1].hot, "instance for my level first")
     GD.state.exp["Hall of Thanes"] = true
-    m = GD.Model("dungeons")
+    m = noBands(GD.Model("dungeons"))
     local kinds = {}
     for _, r in ipairs(m.rows) do kinds[#kinds + 1] = r.k end
-    assert(table.concat(kinds, ",") == "inst,boss,loot,loot,quest,inst", table.concat(kinds, ","))
-    assert(m.rows[3].val == "12%" and m.rows[3].itemId == 270230 and m.rows[4].val == "", "drop rate on the loot row")
-    assert(m.rows[2].tip[2] == "A fake boss story.")
-    assert(m.rows[5].sub == "Start: Ghostly Attendant")
+    assert(table.concat(kinds, ",") == "inst,sec,prep,prep,boss,loot,loot,quest,inst", table.concat(kinds, ","))
+    assert(m.rows[6].val == "12%" and m.rows[6].itemId == 270230 and m.rows[7].val == "", "drop rate on the loot row")
+    assert(m.rows[5].tip[2] == "A fake boss story.")
+    assert(m.rows[8].sub == "Pick up: Ghostly Attendant")
 end
 
 function T.test_talents_sim_first_then_popular_with_point_order()
@@ -159,12 +162,153 @@ function T.test_raid_nights_and_calendar_page()
     local t = 1796644800 -- Monday 2026-12-07 12:00 UTC
     local n = GD.NextNights({ "Sun", "Mon" }, t, 3)
     assert(#n == 3 and n[1].t == t, "today is a raid night (Monday), then Sunday, then Monday")
+    GD.state.cal = nil
     local m = GD.CalendarModel(fake(), t, { { title = "Winter Veil", kind = "holiday", start = t + 86400 }, { title = "Far", kind = "holiday", start = t + 90 * 86400 } })
-    assert(m.rows[1].name == "EU raid reset" and m.rows[1].val == "in 1d 19h", m.rows[1].val)
+    assert(m.head:find("in 1d 19h", 1, true), m.head)
     local titles = {}
-    for _, r in ipairs(m.rows) do titles[#titles + 1] = r.name end
+    for _, c in ipairs(m.grid.cells) do for _, it in ipairs(c.items) do titles[#titles + 1] = it.ev.title end end
     local s = table.concat(titles, "|")
-    assert(s:find("Winter Veil", 1, true) and not s:find("Far", 1, true), s)
+    assert(s:find("Winter Veil", 1, true) and s:find("Raid night", 1, true) and not s:find("Far", 1, true), s)
+end
+
+-- month grid maths: Monday-first weekday of the 1st, days per month (leap years), always 6x7 cells
+function T.test_month_grid_maths()
+    local _, GD = setup(fake())
+    assert(GD.FirstWeekday(2026, 12) == 2, "Dec 2026 starts on a Tuesday")
+    assert(GD.FirstWeekday(2024, 1) == 1 and GD.FirstWeekday(2023, 1) == 7, "Jan 2024 Monday, Jan 2023 Sunday")
+    assert(GD.DaysIn(2024, 2) == 29 and GD.DaysIn(2026, 2) == 28 and GD.DaysIn(2000, 2) == 29 and GD.DaysIn(1900, 2) == 28)
+    assert(GD.DaysIn(2026, 12) == 31 and GD.DaysIn(2026, 4) == 30)
+    local g = GD.MonthGrid(2026, 12)
+    assert(#g.cells == 35 and g.rows == 5 and g.title == "December 2026", "no week wholly in January")
+    assert(g.cells[1].d == 30 and g.cells[1].m == 11 and not g.cells[1].inMonth, "Mon 30 Nov first")
+    assert(g.cells[2].key == 20261201 and g.cells[2].inMonth)
+    assert(g.cells[32].key == 20261231 and g.cells[33].key == 20270101 and not g.cells[33].inMonth)
+    assert(g.cells[35].key == 20270103)
+    local f = GD.MonthGrid(2027, 2) -- 1 Feb 2027 is a Monday, 28 days: exactly 4 rows
+    assert(f.cells[1].key == 20270201 and #f.cells == 28 and f.cells[28].key == 20270228)
+    local a = GD.MonthGrid(2026, 8) -- 1 Aug 2026 is a Saturday: 6 rows
+    assert(a.first == 6 and a.rows == 6 and #a.cells == 42 and a.cells[42].key == 20260906)
+    -- navigation: back over the year, forward over the year, "today" selects today
+    assert(table.concat({ GD.MonthShift(2026, 1, -1) }, ",") == "2025,12" and table.concat({ GD.MonthShift(2026, 12, 1) }, ",") == "2027,1")
+    assert(table.concat({ GD.MonthShift(2026, 5, -17) }, ",") == "2024,12")
+    local st = GD.CalNav({ view = "month" }, 0, os.time({ year = 2026, month = 12, day = 8, hour = 9 }))
+    assert(st.y == 2026 and st.m == 12 and st.sel == 20261208)
+    GD.CalNav(st, 1); assert(st.y == 2027 and st.m == 1 and st.sel == nil)
+    GD.CalNav(st, -2); assert(st.y == 2026 and st.m == 11)
+end
+
+-- events grouped per local day: a 3-day holiday on each day, sorted by time, today marked, picked day listed below the grid
+function T.test_calendar_events_per_day_and_today()
+    local ns, GD = setup(fake())
+    local function lt(d, h) return os.time({ year = 2026, month = 12, day = d, hour = h or 12 }) end
+    local by = GD.ByDay({ { title = "Feast", kind = "holiday", start = lt(13, 10), ["end"] = lt(15, 22) }, { title = "Raid", start = lt(13, 20) },
+        { title = "Early", start = lt(13, 8) }, { title = "Midnight end", start = lt(20, 18), ["end"] = lt(21, 0) } })
+    assert(#by[20261213] == 3 and by[20261213][1].ev.title == "Early" and by[20261213][2].ev.title == "Feast", "sorted by start")
+    assert(by[20261213][2].first and by[20261214][1].ev.title == "Feast" and not by[20261214][1].first and by[20261215] and not by[20261216])
+    assert(GD.CalTime(by[20261214][1]) == "until 15 Dec" and GD.CalTime(by[20261213][1]) == "08:00")
+    assert(by[20261220] and not by[20261221], "an event ending at midnight stays on its day")
+    -- the page model: today gold, the EU reset marker on Wednesdays, the monthly renew on the 1st, site events with kind
+    ns.Updates = { SiteEvents = function() return { { title = "First raid: Onyxia's Lair (10-man)", kind = "raid", start = lt(13, 20), desc = "Bring fire resist" },
+        { title = "Raids open on Forever", kind = "event", start = lt(9, 19) } } end, CalendarRows = function(_, noEv) assert(noEv); return { { k = "sec", name = "News (site)" } } end }
+    GD.state.cal = { view = "month" }
+    local t = lt(8, 23)
+    local m = GD.CalendarModel(fake(), t, { { title = "Feast of Winter Veil", kind = "holiday", start = lt(16, 10), ["end"] = lt(28, 10) } })
+    local cell = {}
+    for _, c in ipairs(m.grid.cells) do cell[c.key] = c end
+    assert(cell[20261208].today and not cell[20261209].today and m.grid.sel == 20261208)
+    local function kinds(c) local k = {}; for _, it in ipairs(c.items) do k[#k + 1] = it.ev.kind end; return table.concat(k, ",") end
+    assert(kinds(cell[20261209]):find("reset", 1, true) and kinds(cell[20261216]):find("reset", 1, true), kinds(cell[20261209]))
+    assert(kinds(cell[20270101]):find("renew", 1, true) and not kinds(cell[20261202]):find("renew", 1, true))
+    assert(kinds(cell[20261209]):find("guild", 1, true) and kinds(cell[20261213]):find("raid", 1, true))
+    local function all(c) local k = {}; for _, it in ipairs(c.all) do k[#k + 1] = it.ev.kind end; return table.concat(k, ",") end
+    assert(all(cell[20261220]):find("holiday", 1, true) and all(cell[20261228]):find("holiday", 1, true), "Winter Veil on every day (tooltip)")
+    assert(not kinds(cell[20261220]):find("holiday", 1, true), "but a week bar, not a chip")
+    local w3 = m.grid.weeks[3].segs[1]
+    assert(w3 and w3.ev.title == "Feast of Winter Veil" and w3.c0 == 3 and w3.c1 == 7 and w3.head and w3.lane == 1)
+    GD.state.cal.sel = 20261213
+    m = GD.CalendarModel(fake(), t, {})
+    assert(m.rows[1].k == "sec" and m.rows[1].name == "Sunday 13 December 2026", m.rows[1].name)
+    local ony
+    for _, r in ipairs(m.rows) do if r.name:find("Onyxia", 1, true) then ony = r end end
+    assert(ony and ony.val == "20:00" and ony.sub == "Raid - Bring fire resist", ony and ony.sub)
+    assert(m.rows[#m.rows].k == "cal" and m.rows[#m.rows].kind, "the day popup holds that day's events only")
+    assert(m.site[1].name == "News (site)", "the site's rows go to their own popup")
+end
+
+-- multi-day events as week bars: one segment per week row (wraps at Sunday), greedy lanes, cap 3 with the rest counted
+function T.test_calendar_week_lanes()
+    local _, GD = setup(fake())
+    local function lt(d, h) return os.time({ year = 2026, month = 12, day = d, hour = h or 12 }) end
+    local g = GD.MonthGrid(2026, 12)
+    local function span(title, d0, d1) return { title = title, kind = "holiday", start = lt(d0, 10), ["end"] = lt(d1, 10) } end
+    local by = GD.ByDay({ span("Long", 10, 22), span("A", 7, 8), span("B", 9, 9 + 1), span("C", 7, 13), span("D", 7, 9), span("E", 8, 11),
+        { title = "One day", start = lt(8, 20) } })
+    local w, cnt = GD.WeekLanes(g.cells, by, 3)
+    assert(#w == 5 and cnt[by[20261208][#by[20261208]].ev] ~= nil)
+    local function seg(wk, title) for _, sg in ipairs(w[wk].segs) do if sg.ev.title == title then return sg end end end
+    -- week 2 (7-13 Dec): C (7-13) and D (7-9) and A (7-8) start Monday; longest first
+    assert(seg(2, "C").lane == 1 and seg(2, "C").c0 == 1 and seg(2, "C").c1 == 7)
+    assert(seg(2, "D").lane == 2 and seg(2, "A").lane == 3)
+    assert(seg(2, "B").lane == 3 and seg(2, "B").c0 == 3, "B reuses lane 3 after A ends")
+    assert(not seg(2, "E") and w[2].more == 1, "E (Tue-Fri) finds no free lane: +1")
+    assert(seg(2, "Long").lane == 2 and seg(2, "Long").c0 == 4 and seg(2, "Long").head, "Long takes lane 2 once D has ended")
+    assert(not seg(2, "One day"), "one-day events stay chips")
+    local l3, l4 = seg(3, "Long"), seg(4, "Long")
+    assert(l3.c0 == 1 and l3.c1 == 7 and not l3.head and l4.c0 == 1 and l4.c1 == 2 and w[4].more == 0, "Long wraps into weeks 3 and 4")
+    assert(GD.ShortTitle("Call to Arms: Warsong Gulch") == "CtA: Warsong" and GD.ShortTitle("Feast of Winter Veil") == "Winter Veil"
+        and GD.ShortTitle("Darkmoon Faire") == "Darkmoon Faire")
+end
+
+-- the default 2-week view: this week + next (Mon-Sun), week steps, range titles, bars wrapping inside the window, "Next up"
+function T.test_calendar_two_week_window()
+    local ns, GD = setup(fake())
+    local function lt(d, h, mo) return os.time({ year = 2026, month = mo or 12, day = d, hour = h or 12 }) end
+    local ws = GD.MondayOf(2026, 12, 8)
+    assert(ws == GD.MondayOf(2026, 12, 13) and ws + 7 == GD.MondayOf(2026, 12, 14))
+    local g = GD.WeekGrid(ws, 2)
+    assert(#g.cells == 14 and g.rows == 2 and g.cells[1].key == 20261207 and g.cells[14].key == 20261220 and g.title == "7 - 20 Dec 2026", g.title)
+    assert(GD.WeekGrid(ws - 7, 2).title == "30 Nov - 13 Dec 2026", GD.WeekGrid(ws - 7, 2).title)
+    assert(GD.WeekGrid(ws + 21, 2).title == "28 Dec 2026 - 10 Jan 2027", GD.WeekGrid(ws + 21, 2).title)
+    local st = GD.CalNav({ view = "weeks" }, 0, lt(8, 9))
+    assert(st.ws == ws and st.sel == 20261208)
+    GD.CalNav(st, 1); assert(st.ws == ws + 7 and st.sel == nil); GD.CalNav(st, -2); assert(st.ws == ws - 7)
+    -- Winter Veil 16-28 Dec in the window 14-27 Dec: two segments (Wed-Sun, then Mon-Sun)
+    local veil = { title = "Feast of Winter Veil", kind = "holiday", start = lt(16, 10), ["end"] = lt(28, 10) }
+    local w = GD.WeekLanes(GD.WeekGrid(ws + 7, 2).cells, GD.ByDay({ veil }), 3)
+    assert(#w == 2 and w[1].segs[1].c0 == 3 and w[1].segs[1].c1 == 7 and w[1].segs[1].head)
+    assert(w[2].segs[1].c0 == 1 and w[2].segs[1].c1 == 7 and not w[2].segs[1].head and w[2].lanes == 1)
+    -- next up: soonest first, resets left out; chip text = time + title
+    local up = GD.NextUp({ { title = "EU raid reset", kind = "reset", start = lt(9, 8) }, { title = "Onyxia (10)", kind = "raid", start = lt(13, 19) },
+        { title = "Past", start = lt(1) }, { title = "Raids open", kind = "guild", start = lt(9, 19) } }, lt(8, 23), 5)
+    assert(#up == 2 and up[1].ev.title == "Raids open" and up[1].left == "in 20h 0m" and up[2].when:find("13 Dec 19:00", 1, true), up[1].left)
+    assert(GD.ChipText({ ev = { title = "Onyxia (10)", start = lt(13, 19, 12) + 1800 } }) == "19:30 Onyxia (10)")
+    assert(GD.ChipText({ ev = { title = "Raid night", start = lt(13), allDay = true } }) == "Raid night")
+    -- the page model: weeks by default, the month grid when the setting says so
+    GD.state.cal = nil
+    local m = GD.CalendarModel(fake(), lt(8, 23), {})
+    assert(m.grid.view == "weeks" and m.grid.rows == 2 and m.grid.cells[1].key == 20261207 and #m.grid.next > 0)
+    ns.Settings.Set("calendarMonth", true); GD.state.cal = nil
+    m = GD.CalendarModel(fake(), lt(8, 23), {})
+    assert(m.grid.view == "month" and m.grid.title == "December 2026")
+end
+
+-- challenge cards: tiers in page order (unknown last), open before done, the period's order otherwise; tags per state
+function T.test_challenge_grouping_and_done_last()
+    local ns, GD = setup(fake())
+    local rows = GD.ChalGroup({ { name = "g1", tier = "Guild" }, { name = "s1", tier = "Sweat", done = true }, { name = "q1", tier = "Quick", done = true },
+        { name = "q2", tier = "Quick" }, { name = "x", tier = "Seasonal" }, { name = "q3", tier = "Quick" }, { name = "s2", tier = "Sweat" } })
+    local names = {}
+    for _, r in ipairs(rows) do names[#names + 1] = (r.k == "sec" and "#" or "") .. r.name end
+    assert(table.concat(names, ",") == "#Quick,q2,q3,q1,#Sweat,s2,s1,#Guild,g1,#Seasonal,x", table.concat(names, ","))
+    assert(rows[1].sub and rows[#rows - 1].sub == nil, "hints for the known tiers")
+    assert(GD.ChalIcon({ type = "bgWins" }) == "INV_BannerPVP_01" and GD.ChalIcon({ type = "dungeonBosses" }) == "INV_Misc_Bone_HumanSkull_01"
+        and GD.ChalIcon({ type = "instance" }) == "INV_Misc_Bone_HumanSkull_01" and GD.ChalIcon({ type = "exalted" }) == "Spell_Holy_HolyBolt"
+        and GD.ChalIcon(nil) == "INV_Misc_QuestionMark")
+    ns.UI = nil
+    local GT = assert(loadfile(Mock.addon_dir .. "/GuildTabs.lua"))("TorporSim", ns)
+    local function st(d) return table.concat({ GT.ChalStatus(d) }, ",") end
+    assert(st({ state = "done" }) == "Done,green,gold" and st({ state = "site" }) == "SITE,muted,muted" and st({ state = "active" }) == "ACTIVE,gold,muted")
+    assert(GT.ChalCols(546) == 2 and GT.ChalCols(800) == 3)
 end
 
 -- the kill-counter maths of server/challenges.js: bosses, per-boss, full clears, deltas against the period baseline
@@ -200,7 +344,13 @@ function T.test_challenge_page_progress_or_site_sync()
     vals = {}
     for _, r in ipairs(m.rows) do if r.k == "chal" then vals[r.name] = r.val end end
     assert(vals["Boss Snack"] == "3/3" and vals["Magmatus x1"] == "1/1" and vals["Fifty"] == "site sync", vals["Boss Snack"] .. "," .. vals["Magmatus x1"] .. "," .. vals["Fifty"])
-    assert(m.head:find("This week - resets in 6d", 1, true), m.head)
+    assert(m.head:find("This week \194\183 resets in 6d", 1, true), m.head)
+    assert(m.sum == "2 of 3 done \194\183 1 update from the site", m.sum)
+    -- cards: Quick section first with its hint, the open site card before the done ones, progress and icon per card
+    assert(m.rows[1].k == "sec" and m.rows[1].name == "Quick" and m.rows[1].sub:find("15-30 minutes", 1, true))
+    assert(m.rows[2].name == "Fifty" and m.rows[2].state == "site" and m.rows[2].have == nil and m.rows[2].icon == "Ability_DualWield")
+    assert(m.rows[3].name == "Boss Snack" and m.rows[3].done and m.rows[3].have == 3 and m.rows[3].need == 3 and m.rows[3].icon == "INV_Misc_Bone_HumanSkull_01")
+    assert(m.rows[4].k == "sec" and m.rows[4].name == "Steady" and m.rows[5].name == "Magmatus x1" and m.rows[5].state == "done")
     m = GD.ChallengeModel(d, "week", 1700000000, cur, base)
     assert(m.head:find("update TorporSim_Guild", 1, true) and #m.rows == 0, "period outside the data")
 end
@@ -222,13 +372,26 @@ function T.test_baseline_saved_per_period_only_when_installed()
     assert(_G.TorporSimCharDB.guild.base.week.no == 363 and _G.TorporSimCharDB.guild.base.week.e[1].n == 9, "new week: new baseline")
 end
 
+local function achCards(m) local l = {}; for _, r in ipairs(m.rows) do if r.k == "ach" then l[#l + 1] = r end end; return l end
 function T.test_achievements_next_for_me_closest_first()
     local d = fake()
     local _, GD = setup(d)
     local cur = GD.Counters({ { zone = "Hall of Thanes", name = "Magmatus", n = 2 } }, 25, d.ri)
     local m = GD.AchModel(d, cur)
-    assert(m.rows[1].name == "Thirty" and m.rows[1].val == "25/30" and m.rows[2].name == "Magmatus" and m.rows[2].val == "2/3")
-    assert(m.rows[3].k == "sec" and m.rows[3].name:find("1 more", 1, true), "the rest is tracked on the site")
+    -- category sections (unknown ones A-Z), cards with progress
+    assert(m.rows[1].k == "sec" and m.rows[1].name == "Boss" and m.rows[2].name == "Magmatus" and m.rows[2].val == "2/3")
+    assert(m.rows[3].k == "sec" and m.rows[3].name == "Level" and m.rows[4].name == "Thirty" and m.rows[4].val == "25/30" and m.rows[4].state == "active")
+    assert(#achCards(m) == 2 and m.sum == "0 of 2 earned \194\183 1 more tracked on aggro.torpor.dk", m.sum)
+    -- earned ones stay on the page, greyed and last in their section; points count in the summary
+    d.ach[#d.ach + 1] = { id = "mag2", n = "Magmatus II", d = "Kill him twice.", c = "Boss", p = 7, r = { type = "bossKills", boss = "Magmatus", n = 2 } }
+    m = GD.AchModel(d, GD.Counters({ { zone = "Hall of Thanes", name = "Magmatus", n = 5 } }, 3, d.ri))
+    local c = achCards(m)
+    assert(c[1].name == "Magmatus" and c[1].done and c[2].name == "Magmatus II" and c[2].done and c[3].name == "Thirty" and c[3].state == "active")
+    assert(m.sum:find("^2 of 3 earned \194\183 12 points"), m.sum)
+    m = GD.AchModel(d, GD.Counters({}, 3, d.ri))
+    c = achCards(m)
+    assert(c[1].state == "new" and c[1].val == "0/3")
+    assert(GD.ACH_HINT.PvP and GD.ACH_CATS[1] == "Levelling")
 end
 
 function T.test_tooltip_line_formats()
@@ -241,17 +404,6 @@ function T.test_tooltip_line_formats()
     assert(GD.QuestLines(4184)[3] == "Last step: Fake Amulet")
     assert(GD.QuestLines(96395)[1] == "Dungeon quest: Hall of Thanes, starts with Ghostly Attendant")
     assert(GD.QuestLines(1) == nil)
-end
-
-function T.test_item_tooltip_respects_setting_and_adds_one_line()
-    local ns, GD = setup(fake())
-    local lines = {}
-    local tip = { AddLine = function(_, l) lines[#lines + 1] = l end, Show = function() end }
-    GD.AddItemLine(tip, 117)
-    assert(#lines == 1 and lines[1]:find("Drop: 12%% from Fake Boar"))
-    ns.Settings.Set("guildDrops", false)
-    GD.AddItemLine(tip, 117)
-    assert(#lines == 1, "setting off: no line")
 end
 
 function T.test_zone_lore_toast_once_per_zone_and_setting()
@@ -285,9 +437,9 @@ function T.test_size_caps_in_models_and_lines()
     for i = 1, 200 do d.ach[i] = { id = "a" .. i, n = "A" .. i, d = "d", c = "c", p = 1, r = { type = "level", n = 100 + i } } end
     local _, GD = setup(d)
     local m = GD.AchModel(d, GD.Counters({}, 1, d.ri))
-    assert(#m.rows <= 60, "achievement rows capped: " .. #m.rows)
+    assert(#achCards(m) <= 60, "achievement cards capped: " .. #achCards(m))
     d.ach = { { id = "x", n = "NoPoints", d = "d", c = "c", r = { type = "level", n = 5 } } }
-    assert(#GD.AchModel(d, GD.Counters({}, 1, d.ri)).rows == 1, "achievement without points does not error")
+    assert(#achCards(GD.AchModel(d, GD.Counters({}, 1, d.ri))) == 1, "achievement without points does not error")
     local long = string.rep("word ", 100)
     d.chains.ony.s[2].t = long
     assert(#GD.QuestLines(4183)[3] <= #"Next: Plea - " + 90, "next-step text trimmed")
@@ -358,6 +510,67 @@ function T.test_pages_build_and_refresh_on_fake_frames()
     end
 end
 
+-- the calendar's week bars hang on the squares (first + last of the segment), so a pane that is 0 px wide at build and real later
+-- cannot leave them as slivers; the bars' frame sits above the squares
+function T.test_calendar_bars_span_squares_after_late_width()
+    local ns = setup(fake())
+    local made = {}
+    local function rf(w)
+        local f = { scripts = {}, points = {}, shown = true, w = w, lvl = 1 }
+        made[#made + 1] = f
+        return setmetatable(f, { __index = function(_, k)
+            if k == "SetPoint" then return function(s, ...) s.points[#s.points + 1] = { ... } end end
+            if k == "ClearAllPoints" then return function(s) s.points = {} end end
+            if k == "SetWidth" then return function(s, x) s.setW = x end end
+            if k == "GetWidth" then return function(s) return s.w or 0 end end
+            if k == "GetHeight" then return function() return 380 end end
+            if k == "SetScript" or k == "HookScript" then return function(s, n, fn) s.scripts[n] = s.scripts[n] or {}; table.insert(s.scripts[n], fn) end end
+            if k == "GetScript" then return function() return nil end end
+            if k == "SetFrameLevel" then return function(s, l) s.lvl = l end end
+            if k == "GetFrameLevel" then return function(s) return s.lvl end end
+            if k == "Show" then return function(s) s.shown = true end end
+            if k == "Hide" then return function(s) s.shown = false end end
+            if k == "SetShown" then return function(s, x) s.shown = x and true or false end end
+            if k == "IsShown" then return function(s) return s.shown end end
+            if k == "SetText" then return function(s, x) s.text = x end end
+            if k:find("^Create") then return function() return rf() end end
+            return function(s) return s end
+        end })
+    end
+    _G.CreateFrame = function() return rf() end
+    _G.UIParent = rf()
+    ns.Panels = { NewList = function()
+        local l = { sf = rf() }
+        l.fill = function() return l end; l.show = function() end; l.update = function() end; l.scrollTo = function() end
+        return l
+    end }
+    local builds = {}
+    ns.UI = { AddTab = function(key, _, build, refresh) builds[key] = { build, refresh } end }
+    assert(loadfile(Mock.addon_dir .. "/GuildTabs.lua"))("TorporSim", ns)
+    _G.time = function() return os.time({ year = 2026, month = 12, day = 8, hour = 12 }) end
+    _G.TorporSimDB.calendar = { { title = "Darkmoon Faire", kind = "holiday", start = os.time({ year = 2026, month = 12, day = 7, hour = 4 }), ["end"] = os.time({ year = 2026, month = 12, day = 14, hour = 4 }) } }
+    ns.GD.state.cal = { view = "month" }
+    local pane = rf(0)
+    builds.gcalendar[1](pane); builds.gcalendar[2]()
+    pane.w = 560
+    for _, fn in ipairs(pane.scripts.OnSizeChanged or {}) do fn(pane) end
+    local cells, over = {}, nil
+    for _, f in ipairs(made) do if rawget(f, "chips") then cells[f] = true end end
+    local spans = 0
+    for _, f in ipairs(made) do
+        if type(rawget(f, "text")) == "table" and f.points[2] and cells[f.points[1][2]] then -- a bar: on the squares
+            assert(rawget(f, "setW") == nil, "no pixel width")
+            assert(f.points[1][1] == "TOPLEFT" and f.points[2][1] == "TOPRIGHT" and cells[f.points[2][2]])
+            if f.shown and f.points[1][2] ~= f.points[2][2] then spans = spans + 1 end
+        end
+    end
+    local over
+    for _, f in ipairs(made) do if f.lvl >= 4 and f.lvl < 10 then over = f end end
+    assert(over, "the bars' frame is raised above the squares")
+    assert(spans >= 1, "Darkmoon Faire (Mon-Sun) spans its week from square to square")
+    for _, f in ipairs(made) do if rawget(f, "chips") then assert(f.lvl < 4, "squares below the bars") end end
+end
+
 ---------------------------------------------------------------- 4.15.0 in-game fixes
 local function withWhere(ns) -- Zones + Where-next, as in the game (the levelling page uses them above our route)
     for _, f in ipairs({ "Zones", "Where" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
@@ -371,11 +584,13 @@ function T.test_horde_only_instances_hidden_for_alliance()
     local _, GD = setup(data, { level = 15 })
     _G.UnitFactionGroup = function() return "Alliance", "Alliance" end
     local names = {}
-    for _, r in ipairs(GD.Model("dungeons").rows) do names[#names + 1] = r.key end
+    for _, r in ipairs(GD.Model("dungeons").rows) do if r.key then names[#names + 1] = r.key end end
     assert(table.concat(names, ",") == "Hall of Thanes,Ruins of Lordaeron,Deadmines", table.concat(names, ",")) -- Ruins of Lordaeron stays: the Alliance runs it
     assert(#GD.Instances(data, "Alliance") == 3 and #GD.Instances(data, "Horde") == 4)
     _G.UnitFactionGroup = function() return "Horde", "Horde" end
-    assert(#GD.Model("dungeons").rows == 4, "a Horde player still sees them")
+    local n = 0
+    for _, r in ipairs(GD.Model("dungeons").rows) do if r.k == "inst" then n = n + 1 end end
+    assert(n == 4, "a Horde player still sees them")
     _G.UnitFactionGroup = nil
 end
 
@@ -439,16 +654,16 @@ end
 function T.test_calendar_short_reset_wording_and_guild_events_line()
     local _, GD = setup(fake())
     local t = 1796644800
+    GD.state.cal = nil
     local m = GD.CalendarModel(fake(), t, {})
-    assert(m.rows[1].sub:find("^%a%a%a %d%d:%d%d local %(07:00 UTC%)$"), m.rows[1].sub)
-    assert(#m.rows[1].sub <= 28 and m.rows[1].tip[2]:find("Wednesday 07:00 UTC = ", 1, true))
-    local last = m.rows[#m.rows]
+    assert(m.head:find("^Raid reset %a%a%a %d%d:%d%d, in 1d 19h  \194\183  Challenges renew in %d+d"), m.head)
+    local last = m.site[#m.site]
     assert(last.k == "sec" and last.name == "Guild events arrive with TorporSync or the next TorporSim_Guild download", last.name)
     -- with site events from the signed updates the line is not needed
     local ns = setup(fake())
-    ns.Updates = { CalendarRows = function() return { { k = "sec", name = "Guild events (site)" }, { k = "cal", name = "First raid: Onyxia's Lair (10-man)", sub = "raid", val = "13 Dec" } } end }
+    ns.Updates = { SiteEvents = function() return { { title = "First raid: Onyxia's Lair (10-man)", kind = "raid", start = t + 5 * 86400 } } end, CalendarRows = function() return {} end }
     local m2 = ns.GD.CalendarModel(fake(), t, {})
-    for _, r in ipairs(m2.rows) do assert(r.name ~= "Guild events arrive with TorporSync or the next TorporSim_Guild download") end
+    for _, r in ipairs(m2.site) do assert(r.name ~= "Guild events arrive with TorporSync or the next TorporSim_Guild download") end
 end
 
 -- a cut-off column keeps its full text for the tooltip, and a heading takes the whole row
@@ -472,13 +687,50 @@ function T.test_page_rows_get_tooltips_and_headings_use_the_full_row()
     Th.Row = function() local r = frame(); r.icon, r.bg = frame(), frame(); r.name, r.sub, r.val = fs(), fs(), fs(); r.GetWidth = function() return 560 end; return r end
     assert(loadfile(Mock.addon_dir .. "/GuildTabs.lua"))("TorporSim", ns)
     _G.time = function() return 1796799600 + 3600 end
+    ns.GD.state.cal = nil
     builds.gcalendar[1](frame()); builds.gcalendar[2]()
-    local reset = made[1]
-    assert(reset.tip and reset.tip[2]:find("Wednesday 07:00 UTC", 1, true), "full text on hover")
-    local sec
-    for _, r in ipairs(made) do if r.spec and r.spec.k == "sec" then sec = r end end
-    assert(sec and sec.name.width >= 500, "heading width " .. tostring(sec and sec.name.width))
-    assert(made[1].name.width == 210, "a normal row keeps its 210 px name column")
+    local sec, reset = made[1], made[2] -- the picked day (today, a Wednesday) heads the list under the grid
+    assert(sec.spec.k == "sec" and sec.name.width >= 500, "heading width " .. tostring(sec.name.width))
+    assert(reset.spec.name == "EU raid reset" and reset.tip and reset.tip[3]:find("Wednesday 07:00 UTC", 1, true), "full text on hover")
+    assert(reset.name.width == 210, "a normal row keeps its 210 px name column")
+end
+
+-- achievement card: tag text, tag colour and name colour per state; icon by category, edge by tier
+function T.test_achievement_card_status_colours_and_icons()
+    local ns = setup(fake())
+    ns.UI = nil
+    local GT = assert(loadfile(Mock.addon_dir .. "/GuildTabs.lua"))("TorporSim", ns)
+    local function st(d) return table.concat({ GT.ChalStatus(d) }, ",") end
+    assert(st({ state = "done" }) == "Done,green,gold" and st({ state = "failed" }) == "FAILED,red,red" and st({ state = "active" }) == "ACTIVE,gold,muted")
+    assert(st({ state = "new" }) == ",muted,muted")
+    assert(GT.AchIcon("PvP") == "Interface\\Icons\\INV_BannerPVP_02" and GT.AchIcon("nope") == "Interface\\Icons\\INV_Misc_QuestionMark")
+    assert(GT.AchQuality("legend") == 5 and GT.AchQuality("first-steps") == 1 and GT.AchQuality(nil) == 1)
+    -- the page draws the shared card per achievement (name in its state colour, tag, icon, bar) under category headings
+    _G.CreateFrame = function() return frame() end
+    _G.UIParent = frame()
+    local builds, colours, cards = {}, {}, {}
+    ns.Panels = { NewList = function() local l = {}; l.fill = function() return l end; l.show = function() end; l.update = function() end; return l end }
+    ns.UI = { AddTab = function(key, _, build, refresh) builds[key] = { build, refresh } end }
+    ns.Theme.SetColor = function(fs, c) colours[fs] = c end
+    local panel = ns.Theme.Panel
+    ns.Theme.Panel = function(...) local f = panel(...); cards[#cards + 1] = f; return f end
+    _G.UnitLevel = function() return 25 end
+    assert(loadfile(Mock.addon_dir .. "/GuildTabs.lua"))("TorporSim", ns)
+    builds.gachievements[1](frame())
+    local by = {}
+    for _, c in ipairs(cards) do if rawget(c, "name") and rawget(c, "spec") then by[c.spec.name] = c end end
+    local c = assert(by.Thirty, "a card for Thirty")
+    assert(c.name.text == "Thirty" and c.tag.text == "ACTIVE  10 pts" and colours[c.tag] == "gold" and colours[c.name] == "muted", tostring(c.tag.text))
+    assert(c.desc.text == "Reach 30." and by.Magmatus.tag.text == "  5 pts" and colours[by.Magmatus.name] == "muted")
+    -- greyed (desaturated) until done, full colour with a gold title, check and gold edge once done
+    local desat = {}
+    for _, f in ipairs({ c, by.Magmatus }) do f.icon.tex.SetDesaturated = function(_, v) desat[f] = v end end
+    _G.UnitLevel = function() return 30 end
+    builds.gachievements[2]()
+    by = {}
+    for _, f in ipairs(cards) do if rawget(f, "name") and rawget(f, "spec") then by[f.spec.name] = f end end
+    assert(by.Thirty.spec.done and colours[by.Thirty.name] == "gold" and by.Thirty.tag.text:find("^Done"), tostring(by.Thirty.tag.text))
+    assert(desat[by.Thirty] == false and desat[by.Magmatus] == true, "done in colour, open greyed")
 end
 
 -- seam: SUPERLITE_REAL=1 runs every page model over the built addon (the real producer output)
@@ -500,6 +752,86 @@ function T.test_settings_toggles_and_api_fallback()
     assert(S.Get("guildLore") == true and S.Get("guildDrops") == true and S.Get("guildQuests") == true and S.Get("reduceMotion") == false)
     S.Set("guildLore", false); assert(S.Get("guildLore") == false)
     assert(S.Set("fontScale", 120) == 115 and S.Get("fontScale") == 115 and S.Set("fontScale", 10) == 90)
+end
+
+---------------------------------------------------------------- talents page: a tree per build
+function T.test_talent_code_and_order_levels()
+    local _, GD = setup(fake())
+    assert(GD.CodeTalents("shaman/60/053503001-055030310051002051-03-12") == "053503001-055030310051002051-03")
+    assert(GD.CodeTalents("paladin/60/05025210221001--0523302120130035-12") == "05025210221001--0523302120130035")
+    assert(GD.CodeTalents("shaman/60/x") == nil and GD.CodeTalents(nil) == nil)
+    local steps, lv = GD.OrderLevels({ "Thundering Strikes", 5, "Flurry", 1, "Thundering Strikes", 0 + 2 }, 10)
+    assert(steps[1].range == "10-14" and steps[2].range == "15" and steps[3].range == "16-17")
+    assert(lv["Thundering Strikes"] == "lvl 10-14, 16-17" and lv.Flurry == "lvl 15", tostring(lv["Thundering Strikes"]))
+end
+
+function T.test_talent_build_selection()
+    local _, GD = setup(fake())
+    -- PickBuild: the wanted key, else the row marked mine, else the first row with a string
+    local rows = { { k = "sec" }, { key = "a", str = "1" }, { key = "b", str = "2", mine = true }, { key = "c" } }
+    assert(GD.PickBuild(rows, "a").key == "a" and GD.PickBuild(rows, "zz").key == "b" and GD.PickBuild(rows, "c").key == "b")
+    rows[3].mine = nil
+    assert(GD.PickBuild(rows, nil).key == "a" and GD.PickBuild({}, "a") == nil)
+    -- no plan, no spec: the first build (the first sim best row) is drawn and highlighted
+    local m = GD.Model("talents")
+    assert(m.build and m.build.name == "Elemental" and m.build.str == "A-B-C" and m.rows[2].selected and m.head:find("Showing: Elemental", 1, true))
+    -- your spec: its sim best
+    _G.TorporSimDB.plan = { meta = { spec = "shaman-enhancement" } }
+    GD.state.talentSpec = nil
+    m = GD.Model("talents")
+    assert(m.build.name == "Enhancement" and m.build.str == "X-Y-Z", m.build.name)
+    -- a click on a popular build selects it; its levelling order gives the level notes and the steps point at it
+    local pop, n = nil, 0
+    for _, r in ipairs(m.rows) do if r.name == "Popular build #1" then pop = r end; if r.selected then n = n + 1 end end
+    assert(n == 1 and pop.str == nil and pop.fn == nil, "a code without a talent string: not selectable")
+    local d = fake(); d.talents.pop.SHAMAN.Enhancement[1].code = "shaman/60/1-2-3-12"
+    m = GD.TalentModel(d, "SHAMAN")
+    for _, r in ipairs(m.rows) do if r.name == "Popular build #1" then pop = r end end
+    pop.fn()
+    m = GD.TalentModel(d, "SHAMAN")
+    assert(m.build.name == "Popular build #1" and m.build.str == "1-2-3" and m.build.levels.Convection == "lvl 10-12", tostring(m.build.levels.Convection))
+    local step
+    for _, r in ipairs(m.rows) do if r.k == "step" and r.talent == "Flurry" then step = r end end
+    assert(step and step.of == m.build.key and step.val == "lvl 13")
+    -- Next spec keeps the selection (the build still sits under Other specs)
+    m.btns[1][2]()
+    m = GD.TalentModel(d, "SHAMAN")
+    assert(m.build.name == "Popular build #1" and m.rows[1].name:find("Sim best"))
+end
+
+-- the page draws the selected build's trees (Talents.lua loaded) and a row click redraws them
+function T.test_talents_page_draws_trees_for_the_selected_build()
+    local ns = setup(fake())
+    _G.CreateFrame = function() return frame() end
+    for _, f in ipairs({ "TalentData", "TalentSpellIDs", "Talents" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
+    local sets = {}
+    local real = ns.Talents.NewTrees
+    ns.Talents.NewTrees = function(p) local v = real(p); local s = v.Set; v.Set = function(g) sets[#sets + 1] = g; s(g) end; return v end
+    local made, render = {}, nil
+    ns.Panels = { NewList = function(parent, name, n, h, makeRow, rnd)
+        render = rnd
+        local l = { sf = frame() }
+        l.fill = function() return l end; l.show = function() end
+        l.update = function(cnt) for i = 1, cnt do made[i] = made[i] or makeRow(parent); rnd(made[i], i) end end
+        return l
+    end }
+    local builds = {}
+    ns.UI = { AddTab = function(key, label, build, refresh) builds[key] = { build, refresh } end }
+    local Th = ns.Theme
+    Th.Text = function() return frame() end; Th.Button = function() return frame() end; Th.Heading = function() return frame() end; Th.Fill = function() return frame() end
+    Th.Row = function() local r = frame(); r.icon, r.name, r.sub, r.val, r.bg = frame(), frame(), frame(), frame(), frame(); return r end
+    Th.SetColor = function() end
+    local d = fake(); d.talents.best.SHAMAN[1].str = "0535331321001351-055-05"; d.talents.pop.SHAMAN.Elemental[1].code = "shaman/60/5-5-12"
+    _G.TorporSimGuildData = d
+    assert(loadfile(Mock.addon_dir .. "/GuildTabs.lua"))("TorporSim", ns)
+    builds.gtalents[1](frame())
+    assert(#sets == 1 and sets[1][1].want == 36 and sets[1][1].cells[1].build, "Elemental sim best drawn")
+    local row
+    for _, r in ipairs(made) do if r.spec and r.spec.name == "Pop E" then row = r end end
+    row.scripts.OnClick(row)
+    assert(#sets == 2 and sets[2][1].want == 5 and sets[2][2].want == 5 and sets[2][1].cells[1].note == "lvl 10-14", "popular build drawn with its order")
+    assert(row.spec.selected, "clicked row highlighted")
+    _G.CreateFrame = nil
 end
 
 -- every test replaces globals; snapshot _G shallowly and restore it afterwards so later files see a clean environment

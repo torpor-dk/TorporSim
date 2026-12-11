@@ -26,7 +26,6 @@ local function uint(v) return type(v) == "number" and v >= 0 and v == math.floor
 local function pint(v) return uint(v) and v > 0 and v or nil end
 local function txt(v, max) return type(v) == "string" and v ~= "" and (v:sub(1, max):gsub("|", "||")) or nil end
 local function itemOf(s) return type(s) == "string" and tonumber(s:match("|Hitem:(%d+)")) or nil end
-local function spellOf(s) return type(s) == "string" and (tonumber(s:match("|Henchant:(%d+)")) or tonumber(s:match("|Hspell:(%d+)"))) or nil end
 
 local function db()
     if type(_G.TorporSimCharDB) ~= "table" then _G.TorporSimCharDB = {} end
@@ -73,18 +72,11 @@ end
 ---------------------------------------------------------------- the open trade skill window
 -- -> { prof, rows = { [i] = {name, spellId, itemId} } } or nil
 function Q.Scan()
-    if not pc(_G.GetTradeSkillLine) then return nil end
-    local prof = pc(_G.GetTradeSkillLine)
-    local n = pc(_G.GetNumTradeSkills)
-    if type(n) ~= "number" then return nil end
+    local ts = ns.Compat.TradeSkill() -- classic GetTradeSkill* or Forever's C_TradeSkillUI; rows keyed by the index Compat.Craft takes
+    if not ts or not ts.prof then return nil end
     local rows = {}
-    for i = 1, math.min(n, 2000) do
-        local name, kind = pc(_G.GetTradeSkillInfo, i)
-        if type(name) == "string" and kind ~= "header" then
-            rows[i] = { name = name, itemId = itemOf(pc(_G.GetTradeSkillItemLink, i)), spellId = spellOf(pc(_G.GetTradeSkillRecipeLink, i)) }
-        end
-    end
-    return { prof = prof, rows = rows }
+    for _, t in ipairs(ts.rows) do rows[t.index] = { name = t.name, itemId = t.itemId, spellId = t.spellId, reagents = t.reagents } end
+    return { prof = ts.prof, rows = rows }
 end
 
 local function find(scan, l)
@@ -101,13 +93,13 @@ local function otherProfession(l, prof)
     end
 end
 
--- reagents you have / need for one craft of row i: -> craftable count, have-text
-local function reagents(i)
-    local nr = pc(_G.GetTradeSkillNumReagents, i)
-    if type(nr) ~= "number" or nr < 1 then return nil end
+-- reagents you have / need for one craft of a scanned row: -> craftable count, have-text
+local function reagents(row)
+    local list = row and row.reagents or {}
+    if #list < 1 then return nil end
     local best, miss = math.huge, {}
-    for r = 1, nr do
-        local name, _, need, have = pc(_G.GetTradeSkillReagentInfo, i, r)
+    for _, rg in ipairs(list) do
+        local need, have = rg.need, rg.have
         if type(need) == "number" and need > 0 and type(have) == "number" then
             best = math.min(best, math.floor(have / need))
             miss[#miss + 1] = have .. "/" .. need
@@ -124,8 +116,8 @@ function Q.View()
         local i = find(scan, l)
         if i or not otherProfession(l, scan.prof) then
             local v = { line = l, index = i, known = i and true or false }
-            if i then v.canCraft, v.reagents = reagents(i) end
-            v.icon = (l.itemId and pc(_G.GetItemIcon, l.itemId)) or (i and pc(_G.GetTradeSkillIcon, i)) or QMARK
+            if i then v.canCraft, v.reagents = reagents(scan.rows[i]) end
+            v.icon = (l.itemId and ns.Compat.ItemIcon(l.itemId)) or (i and pc(_G.GetTradeSkillIcon, i)) or QMARK
             out[#out + 1] = v
         end
     end
@@ -138,9 +130,7 @@ function Q.CraftNext()
     for _, v in ipairs(Q.View()) do
         local n = math.min(v.line.qty, v.canCraft or v.line.qty)
         if v.known and n >= 1 then
-            pc(_G.SelectTradeSkill, v.index)
-            if type(_G.DoTradeSkill) ~= "function" then return false end
-            return (pcall(_G.DoTradeSkill, v.index, n))
+            return ns.Compat.Craft(v.index, n)
         end
     end
     return false
@@ -180,7 +170,7 @@ local P
 -- beside the Blizzard window; when another addon replaced it (no TradeSkillFrame) a fixed spot on screen, never off-screen
 function Q.Anchor()
     if not P then return end
-    local f = _G.TradeSkillFrame
+    local f = ns.Compat.TradeFrame()
     P:ClearAllPoints()
     if type(f) == "table" and f.GetRight and pcall(f.GetRight, f) then P:SetPoint("TOPLEFT", f, "TOPRIGHT", 4, 0)
     else P:SetPoint("TOPLEFT", _G.UIParent, "TOPLEFT", 40, -200) end
@@ -249,11 +239,12 @@ end
 
 if _G.CreateFrame then
     local f = _G.CreateFrame("Frame")
-    for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_UPDATE", "TRADE_SKILL_CLOSE" }) do pcall(f.RegisterEvent, f, e) end
+    for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_UPDATE", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_CLOSE" }) do pcall(f.RegisterEvent, f, e) end
     local G = ns.Guard or function(_, fn) return fn end
     local pending
     f:SetScript("OnEvent", G("Queue.OnEvent", function(_, e, a, _, c)
         if e == "TRADE_SKILL_CLOSE" then craftEvents(f, false); return Q.Open(false) end
+        if e == "TRADE_SKILL_LIST_UPDATE" then e = "TRADE_SKILL_UPDATE" end
         if e == "TRADE_SKILL_SHOW" or e == "TRADE_SKILL_UPDATE" then
             if e == "TRADE_SKILL_SHOW" then craftEvents(f, true) end
             if inCombat() then return end

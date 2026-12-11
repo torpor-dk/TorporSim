@@ -8,7 +8,7 @@ ns.L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
 local L = ns.L
 
 local MAX_STRING = 32768
-local CAPS = { slots = 30, top = 15, drops = 400, runs = 50, pawn = 2000, names = 200, bis = 8, plans = 12 }
+local CAPS = { slots = 30, top = 15, drops = 400, runs = 50, pawn = 2000, names = 200, bis = 8, plans = 12, up = 400, upWorn = 20 }
 
 local bit = _G.bit
 if not bit then local ok, b = pcall(require, "bit"); if ok then bit = b end end
@@ -137,7 +137,9 @@ end
 local function clean(p)
     if type(p) ~= "table" or p.v ~= 1 or type(p.meta) ~= "table" then return nil end
     local out = { v = 1, set = {}, top = {}, drops = {}, runs = {},
-        meta = { char = shown(p.meta.char, 64) or "?", spec = shown(p.meta.spec, 64), at = shown(p.meta.at, 32) },
+        -- simDps: the site's last Simulate DPS (Fights.lua compares your real fights with it)
+        meta = { char = shown(p.meta.char, 64) or "?", spec = shown(p.meta.spec, 64), at = shown(p.meta.at, 32),
+            simDps = num(p.meta.simDps) and p.meta.simDps > 0 and p.meta.simDps < 1e6 and p.meta.simDps or nil },
         pawn = str(p.pawn, CAPS.pawn), names = { zone = {}, npc = {}, token = {} } }
     for src, dst in pairs({ z = "zone", n = "npc", t = "token" }) do
         local n = 0
@@ -182,6 +184,19 @@ local function clean(p)
             end
             out.bis[#out.bis + 1] = { name = shown(b.n, 32) or ("List " .. i), set = set }
         end
+    end
+    -- optional: the sim's gain of each candidate over the worn gear (% of the worn gear's dps/hps/tps), the worn ids it was measured on
+    local up, nu = {}, 0
+    for k, v in pairs(type(p.up) == "table" and p.up or {}) do
+        if nu >= CAPS.up then break end
+        local id = pint(tonumber(k))
+        if id and num(v) and v > -100 and v < 1000 then up[id] = v; nu = nu + 1 end
+    end
+    if nu > 0 then
+        out.up, out.upWorn = up, {}
+        for i = 1, math.min(type(p.upWorn) == "table" and #p.upWorn or 0, CAPS.upWorn) do if pint(p.upWorn[i]) then out.upWorn[#out.upWorn + 1] = p.upWorn[i] end end
+        local m = p.meta.metric
+        out.meta.metric = (m == "dps" or m == "hps" or m == "tps") and m or "dps"
     end
     for i = 1, math.min(type(p.runs) == "table" and #p.runs or 0, CAPS.runs) do
         local r = p.runs[i]

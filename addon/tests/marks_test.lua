@@ -252,7 +252,7 @@ T.test_marks_on_another_continent_pin_the_continent_map_and_say_travel_first = w
     local arrowF
     for _, f in ipairs(w.made) do if type(f.txt) == "table" then arrowF = f end end
     assert(arrowF and arrowF.shown, "the arrow frame shows")
-    eq(arrowF.txt.text, "On Kalimdor - travel first")
+    eq(arrowF.txt.text, "Target is on Kalimdor")
     eq(M.points[1].east, nil, "no distance across continents")
     w.WM.map = 1445; M.RefreshWorld(); eq(pinsOn(w.made, w.canvas), 2, "pins on the zone map")
     w.WM.map = 1414; M.RefreshWorld(); eq(pinsOn(w.made, w.canvas), 2, "pins on the continent map")

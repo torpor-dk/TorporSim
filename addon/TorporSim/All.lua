@@ -57,9 +57,10 @@ function AL.Sections(at, roster)
         end
         overview[#overview + 1] = { key = k, name = e.name, realm = e.realm, class = e.class, level = e.level, spec = e.spec, ilvl = e.ilvl, seen = e.seen, export = e.export }
         local c = k == me and _G.TorporSimCharDB or e
-        if type(c) == "table" and (type(c.runs) == "table" or type(c.run) == "table") then
-            runs[#runs + 1] = { char = k, runs = c.runs, run = runOf(c.run) }
-            info.runs = info.runs + (type(c.runs) == "table" and #c.runs or 0)
+        local cards = k == me and c.runs or e.cards -- the dungeon tracker's cards (chars[k].runs is RunCard's history)
+        if type(c) == "table" and (type(cards) == "table" or type(c.run) == "table") then
+            runs[#runs + 1] = { char = k, runs = cards, run = runOf(c.run) }
+            info.runs = info.runs + (type(cards) == "table" and #cards or 0)
         end
     end
     if #overview > 0 then add("chars", J.encode({ v = 1, chars = overview })) end

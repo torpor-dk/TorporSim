@@ -17,7 +17,7 @@ local function setup(over)
         Mock.with_bags(links)
     end
     local ns = {}
-    local files = { "Json", "Export", "Import", "Wanted" }
+    local files = { "Compat", "Json", "Export", "Import", "Wanted" }
     if not over.data then files[#files + 1] = "Data" end
     for _, f in ipairs(files) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
     if over.data then ns.ItemData = over.data end
@@ -180,10 +180,10 @@ function T.test_english_only()
     local p = io.popen('ls "' .. Mock.addon_dir .. '"/*.lua "' .. Mock.addon_dir .. '"/*.toc')
     local bad = {}
     for file in p:lines() do
-        if not file:find("/Data%.lua$") then -- generated item/zone names (English game data)
+        if not file:find("/Data%.lua$") and not file:find("/Imported%.lua$") then -- generated item/zone names (English game data); the owner's own imported scans (base 36)
             local f = assert(io.open(file, "rb")); local s = f:read("*a"); f:close()
             if s:find("[\195][\166\184\165\134\152\133]") then bad[#bad + 1] = file .. ": æøå" end
-            s = s:gsub('"liste"', ""):gsub("local ALIAS = [^\n]*", "") -- saved tab key and the old command alias stay for compatibility
+            s = s:gsub('"liste"', ""):gsub("Del'lynar", ""):gsub("local ALIAS = [^\n]*", "") -- saved tab key and the old command alias stay for compatibility
             for _, w in ipairs(WORDS) do
                 if s:find("%f[%wæøå]" .. w .. "%f[^%wæøå]") then bad[#bad + 1] = file:match("[^/]+$") .. ": " .. w end
             end

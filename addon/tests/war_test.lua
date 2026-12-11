@@ -106,7 +106,17 @@ function T.test_big_book_is_chunked_under_server_cap()
 end
 
 ---------------------------------------------------------------- the server's decoder and PvP parser
-local server = os.getenv("AGGRO_GUILD") or (Mock.addon_dir .. "/../../../aggro-guild")
+local server = Mock.aggro_dir()
+function T.test_aggro_dir_takes_the_old_AGGRO_GUILD_too()
+    local dir, real = os.getenv("HOME") .. "/.cache/claude-tmp/addon-war/aggro", os.getenv
+    os.execute('mkdir -p "' .. dir .. '/server/providers"')
+    local h = io.open(dir .. "/server/providers/addon.js", "w"); h:write("//"); h:close()
+    os.getenv = function(k) if k == "AGGRO_GUILD" then return dir elseif k == "AGGRO_DIR" then return nil end return real(k) end
+    local ok, got = pcall(Mock.aggro_dir)
+    os.getenv = real
+    os.remove(dir .. "/server/providers/addon.js")
+    assert(ok and got == dir, tostring(got))
+end
 function T.test_server_reads_war()
     local dec, pvp = server .. "/server/providers/addon.js", server .. "/server/pvp.js"
     if not io.open(pvp) then print("skip: no aggro-guild pvp.js at " .. pvp) return end

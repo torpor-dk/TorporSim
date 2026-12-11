@@ -163,7 +163,6 @@ end
 
 ---------------------------------------------------------------- marking
 M.points = {} -- { zone, x, y, label, map =, wi =, wx =, wy = }
-M.arrowOn = false
 
 local function mapOf(zone)
     local W = ns.Way
@@ -208,6 +207,7 @@ local function newPin(parent, size)
     f:SetSize(size, size)
     local bg = f:CreateTexture(nil, "OVERLAY"); bg:SetAllPoints(); bg:SetColorTexture(0, 0, 0, 0.9)
     local dot = f:CreateTexture(nil, "OVERLAY", nil, 1); dot:SetPoint("TOPLEFT", 1, -1); dot:SetPoint("BOTTOMRIGHT", -1, 1); dot:SetColorTexture(1, 0.82, 0.1, 1)
+    f.bg, f.dot = bg, dot
     f:EnableMouse(true)
     f:SetScript("OnEnter", function(self)
         local G = _G.GameTooltip
@@ -215,6 +215,32 @@ local function newPin(parent, size)
     end)
     f:SetScript("OnLeave", function() local G = _G.GameTooltip; if G then pc(G.Hide, G) end end)
     return f
+end
+-- a step of John's route (p.kind set) wears its pin art, tip at the point, number in a badge, current step larger with a glow; plain marks keep the dot
+local dressed = setmetatable({}, { __mode = "k" }) -- frames that have the pin art parts
+local function dress(f, p)
+    local W = ns.Way
+    local art = p.kind and W and W.PinArt and W.PinArt(p.kind)
+    if not art then
+        if dressed[f] then f.pin:Hide(); f.glow:Hide(); f.badge:Hide(); f.num:SetText(""); f.bg:Show(); f.dot:Show(); f.plainSize = f.plainSize or f:GetWidth(); f:SetSize(f.plainSize, f.plainSize) end
+        return false
+    end
+    if not dressed[f] then
+        dressed[f] = true
+        f.plainSize = f:GetWidth()
+        f.glow = f:CreateTexture(nil, "BACKGROUND"); f.glow:SetPoint("BOTTOM", 0, -2)
+        f.pin = f:CreateTexture(nil, "ARTWORK"); f.pin:SetAllPoints()
+        f.badge = f:CreateTexture(nil, "OVERLAY"); f.badge:SetSize(12, 10); f.badge:SetPoint("CENTER", f, "TOP", 0, -8)
+        f.num = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); f.num:SetPoint("CENTER", f.badge, "CENTER")
+    end
+    local sz = W.PinSize(p.current)
+    f:SetSize(sz, sz); f.glow:SetSize(sz * 1.7, sz * 1.7)
+    f.bg:Hide(); f.dot:Hide(); f.pin:Show(); f.badge:Show()
+    f.badge:SetColorTexture(0, 0, 0, 0.75); f.num:SetText(p.n or "")
+    f.pin:SetTexture(art)
+    local c = W.KINDS[p.kind] or W.KINDS.objective
+    f.glow:SetTexture(art); f.glow:SetVertexColor(c[1], c[2], c[3], 0.6); f.glow:SetBlendMode("ADD"); f.glow:SetShown(p.current and true or false)
+    return true
 end
 local function tipOf(p) return (p.label and p.label ~= "" and (p.label .. " - ") or "") .. string.format("%s %.1f, %.1f", p.zone or "?", p.x, p.y) end
 
@@ -230,9 +256,10 @@ local function placeMinimap()
         local f = mini[i]
         if not f then f = newPin(mm, 8); mini[i] = f end
         f.tip = tipOf(p)
+        local art = dress(f, p)
         if show and p.east then
             local ox, oy, inside = M.MinimapXY(p.east, p.south, yards, radius, rot)
-            if inside then f:ClearAllPoints(); f:SetPoint("CENTER", mm, "CENTER", ox, oy); f:Show() else f:Hide() end
+            if inside then f:ClearAllPoints(); f:SetPoint(art and "BOTTOM" or "CENTER", mm, "CENTER", ox, oy); f:Show() else f:Hide() end
         else f:Hide() end
     end
     for i = #M.points + 1, #mini do mini[i]:Hide() end
@@ -260,8 +287,10 @@ function M.RefreshWorld()
         local f = worldPins[i]
         if not f then f = newPin(canvas, 10); f:SetFrameLevel((canvas:GetFrameLevel() or 1) + 20); worldPins[i] = f end
         f.tip = tipOf(p)
+        local art = dress(f, p)
         local x, y = posOn(p, cur)
-        if x and w > 0 then f:ClearAllPoints(); f:SetPoint("CENTER", canvas, "TOPLEFT", x / 100 * w, -y / 100 * h); f:Show() else f:Hide() end
+        if art and p.map == cur then x = nil end -- Way.lua draws the route's own pins on their map
+        if x and w > 0 then f:ClearAllPoints(); f:SetPoint(art and "BOTTOM" or "CENTER", canvas, "TOPLEFT", x / 100 * w, -y / 100 * h); f:Show() else f:Hide() end
     end
     for i = #M.points + 1, #worldPins do worldPins[i]:Hide() end
 end
@@ -278,21 +307,136 @@ local function hookWorld()
     if canvas and type(canvas.HookScript) == "function" then pc(canvas.HookScript, canvas, "OnSizeChanged", fn) end
 end
 
----- arrow (not with TomTom: its own arrow follows the TomTom waypoint)
+---- arrow: the one distance arrow (a rotated copy of Media/arrow.tga; not with TomTom: its own arrow follows the TomTom waypoint)
+M.ART, M.ART_HERE = "Interface\\AddOns\\TorporSim\\Media\\arrow.tga", "Interface\\AddOns\\TorporSim\\Media\\arrived.tga"
+M.ART_GLOW = "Interface\\AddOns\\TorporSim\\Media\\arrow_glow.tga" -- the art keeps its own colours; direction colour goes on this glow behind it
+M.ARRIVED, M.SCALE_MIN, M.SCALE_MAX, M.SIZE = 10, 0.6, 2.0, 56 -- yards, scale limits, pixels at scale 1
+
+function M.ClampScale(s) return math.max(M.SCALE_MIN, math.min(M.SCALE_MAX, tonumber(s) or 1)) end
+
+-- turn angle (radians, 0 = dead ahead) -> how far off course, 0..pi
+function M.Err(rot)
+    local e = math.abs((rot + math.pi) % (2 * math.pi) - math.pi)
+    return e
+end
+
+-- off-course angle -> r, g, b: green ahead, yellow at the side, red behind
+function M.ArrowColor(err)
+    local t = math.max(0, math.min(1, err / math.pi))
+    if t <= 0.5 then local k = t * 2; return 0.2 + 0.8 * k, 1 - 0.15 * k, 0.3 - 0.2 * k end
+    local k = (t - 0.5) * 2
+    return 1, 0.85 - 0.65 * k, 0.1 + 0.1 * k
+end
+
+-- seconds to walk `d` yards at `speed` yards/s; nil when standing still
+function M.ETA(d, speed)
+    speed = tonumber(speed)
+    if not speed or speed < 0.5 then return nil end
+    return d / speed
+end
+function M.FmtETA(sec)
+    sec = math.floor(sec + 0.5)
+    return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
+end
+
+-- everything the arrow shows for a target east/south of the player: { rot, err, r, g, b, dist, eta, arrived }
+function M.ArrowState(east, south, fc, speed)
+    local d = M.Dist(east, south)
+    local rot = M.ArrowRot(east, south, fc)
+    local err = M.Err(rot)
+    local r, g, b = M.ArrowColor(err)
+    local arrived = d <= M.ARRIVED
+    return { rot = arrived and 0 or rot, err = err, r = arrived and 0.2 or r, g = arrived and 1 or g, b = arrived and 0.3 or b, dist = d, eta = not arrived and M.ETA(d, speed) or nil, arrived = arrived }
+end
+
+local function cfg() -- saved per account: { scale, locked, hidden, pt, rp, x, y }
+    if type(_G.TorporSimDB) ~= "table" then _G.TorporSimDB = {} end
+    local d = _G.TorporSimDB
+    if type(d.arrow) ~= "table" then d.arrow = {} end
+    return d.arrow
+end
+function M.ArrowCfg() return cfg() end
+
 local arrow
+local function applyPos(f)
+    local c = cfg()
+    f:ClearAllPoints()
+    f:SetPoint(c.pt or "TOP", _G.UIParent, c.rp or "TOP", c.x or 0, c.y or -150)
+end
+local function savePos(f)
+    local pt, _, rp, x, y = f:GetPoint()
+    if not pt then return end
+    local c = cfg()
+    c.pt, c.rp, c.x, c.y = pt, rp, x, y
+end
+
+local function showMenu(f)
+    local c = cfg()
+    local list = {
+        { text = L["Clear target"], notCheckable = true, func = function() local W = ns.Way; if W and W.route and W.RouteClear then W.RouteClear() end; if W and W.Clear then W.Clear() end; M.Clear() end },
+        { text = L["Hide arrow"], notCheckable = true, func = function() c.hidden = true; f:Hide() end },
+        { text = c.locked and L["Unlock arrow"] or L["Lock arrow"], notCheckable = true, func = function() c.locked = not c.locked end },
+    }
+    local EM, CF = _G.EasyMenu, _G.CreateFrame
+    if type(EM) == "function" and CF then
+        M.menu = M.menu or CF("Frame", "TorporSimArrowMenu", _G.UIParent, "UIDropDownMenuTemplate")
+        if pcall(EM, list, M.menu, "cursor", 0, 0, "MENU") then return end
+    end
+    local MU = _G.MenuUtil -- retail-style clients (Forever) have no EasyMenu
+    if type(MU) == "table" and type(MU.CreateContextMenu) == "function" then
+        local ok = pcall(MU.CreateContextMenu, f, function(_, root) for _, e in ipairs(list) do root:CreateButton(e.text, e.func) end end)
+        if ok then return end
+    end
+    list[1].func() -- no menu API: the click clears
+end
+
+local function click(f, button)
+    if f.moved then f.moved = false; return end
+    if button == "RightButton" then return showMenu(f) end
+    local W = ns.Way
+    local r = W and W.route -- left click: the next step of John's route, round again after the last
+    if r and #r.pins > 1 and W.RouteStart then W.RouteStart(r.pins, r.i % #r.pins + 1) end
+end
+
 local function arrowFrame()
     if arrow then return arrow end
     if not _G.CreateFrame then return nil end
     local f = _G.CreateFrame("Frame", nil, _G.UIParent)
-    f:SetSize(48, 64); f:SetPoint("TOP", _G.UIParent, "TOP", 0, -150); f:SetFrameStrata("MEDIUM")
-    f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", f.StartMoving); f:SetScript("OnDragStop", f.StopMovingOrSizing)
-    f.tex = f:CreateTexture(nil, "ARTWORK"); f.tex:SetSize(36, 36); f.tex:SetPoint("TOP", 0, 0)
-    f.tex:SetTexture("Interface\\Minimap\\ROTATING-MINIMAPARROW")
-    f.txt = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); f.txt:SetPoint("TOP", f.tex, "BOTTOM", 0, -2)
+    f:SetSize(150, M.SIZE + 34); f:SetFrameStrata("MEDIUM")
+    f:SetScale(M.ClampScale(cfg().scale))
+    applyPos(f)
+    f:SetMovable(true); f:EnableMouse(true); f:SetClampedToScreen(true); f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function(self) if not cfg().locked then self.moved = true; self:StartMoving() end end)
+    f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); if self.moved then savePos(self) end end)
+    f:SetScript("OnMouseUp", function(self, button) click(self, button) end)
+    f.tex = f:CreateTexture(nil, "ARTWORK"); f.tex:SetSize(M.SIZE, M.SIZE); f.tex:SetPoint("TOP", 0, 0)
+    f.tex:SetTexture(M.ART)
+    f.glow = f:CreateTexture(nil, "BACKGROUND"); f.glow:SetSize(M.SIZE * 1.6, M.SIZE * 1.6); f.glow:SetPoint("CENTER", f.tex, "CENTER", 0, 0)
+    f.glow:SetTexture(M.ART_GLOW); f.glow:SetBlendMode("ADD"); f.glow:SetAlpha(0.7)
+    f.txt = f:CreateFontString(nil, "OVERLAY", "GameFontNormal"); f.txt:SetPoint("TOP", f.tex, "BOTTOM", 0, -2)
+    f.sub = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); f.sub:SetPoint("TOP", f.txt, "BOTTOM", 0, -1)
     f:Hide()
     arrow = f
     return f
+end
+function M.Arrow() return arrowFrame() end
+
+-- /tsim arrow scale N | lock | unlock | show | hide | reset
+function M.ArrowCommand(arg)
+    local w, v = tostring(arg or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
+    local c = cfg()
+    if w == "scale" and tonumber(v) then
+        local old, new = M.ClampScale(c.scale), M.ClampScale(v)
+        c.scale = new
+        if c.x then c.x, c.y = c.x * old / new, c.y * old / new end -- offsets are in the frame's own scale: keep the spot
+        if arrow then arrow:SetScale(new); applyPos(arrow) end
+        say(string.format(L["Arrow scale %.1f"], new))
+    elseif w == "lock" or w == "unlock" then c.locked = w == "lock"; say(c.locked and L["Arrow locked"] or L["Arrow unlocked"])
+    elseif w == "show" then c.hidden = false; M.Update()
+    elseif w == "hide" then c.hidden = true; if arrow then arrow:Hide() end
+    elseif w == "reset" then c.scale, c.pt, c.rp, c.x, c.y, c.locked, c.hidden = nil, nil, nil, nil, nil, nil, nil
+        if arrow then arrow:SetScale(1); applyPos(arrow) end
+    else say(L["/tsim arrow scale 0.6-2.0 | lock | unlock | show | hide | reset (drag it to move; click: next route step; right-click: menu)"]) end
 end
 
 -- name of the continent a point's map belongs to (walks parentMapID; mapType 2), else its zone name
@@ -309,21 +453,53 @@ local function continentOf(p)
     return p.zone or "?"
 end
 
+-- inside an instance: yards east/south of the player from UnitPosition (world x grows north, y west), nil when the target is elsewhere
+local function unitOffset(p)
+    local f = _G.UnitPosition
+    if type(f) ~= "function" or not p.wx then return nil end
+    local ok, uy, ux, _, inst = pcall(f, "player")
+    if not ok or type(ux) ~= "number" or type(uy) ~= "number" or inst ~= p.wi then return nil end
+    return -(p.wy - uy), -(p.wx - ux)
+end
+
+local function speed() local f = _G.GetUnitSpeed; if type(f) ~= "function" then return nil end local ok, v = pcall(f, "player"); return ok and tonumber(v) or nil end
+
+-- pulse while arrived (own OnUpdate only then)
+local function pulse(f, on)
+    if f.pulsing == on then return end
+    f.pulsing = on
+    if not on then f:SetScript("OnUpdate", nil); f:SetAlpha(1); return end
+    local t = 0
+    f:SetScript("OnUpdate", function(self, dt) t = t + (tonumber(dt) or 0); self:SetAlpha(0.65 + 0.35 * math.sin(t * 6)) end)
+end
+
 local function placeArrow()
     local f = arrowFrame()
     if not f then return end
     local p = M.points[M.target or 0]
-    local fc = facing()
-    if M.tomtom or inInstance() or not p then f:Hide(); return end
-    if not p.east and p.wi and M.playerInst and p.wi ~= M.playerInst then -- another continent: no distance, say so
-        f.tex:Hide(); f.txt:SetText(string.format(L["On %s - travel first"], continentOf(p))); f:Show()
+    local S = ns.Settings
+    local hideFight = S and S.Get and S.Get("arrowHideCombat") and _G.InCombatLockdown and _G.InCombatLockdown()
+    if M.tomtom or not p or cfg().hidden or hideFight then pulse(f, false); f:Hide(); return end
+    local label = p.label or p.zone or ""
+    if inInstance() then
+        local e, s = unitOffset(p)
+        if not e then pulse(f, false); f.tex:Hide(); if f.glow then f.glow:Hide() end; f.txt:SetText(L["Map unavailable inside"]); f.sub:SetText(label); f:Show(); return end
+        p = { east = e, south = s, label = p.label, zone = p.zone }
+    elseif not p.east and p.wi and M.playerInst and p.wi ~= M.playerInst then -- another continent: no distance, say so
+        pulse(f, false); f.tex:Hide(); if f.glow then f.glow:Hide() end; f.txt:SetText(string.format(L["Target is on %s"], continentOf(p))); f.sub:SetText(label .. " - " .. L["far away"]); f:Show()
         return
     end
-    if not (p.east and fc) then f:Hide(); return end
+    local fc = facing()
+    if not (p.east and fc) then pulse(f, false); f:Hide(); return end
+    local st = M.ArrowState(p.east, p.south, fc, speed())
     f.tex:Show()
-    pc(f.tex.SetRotation, f.tex, M.ArrowRot(p.east, p.south, fc))
-    f.txt:SetText(string.format(L["%d yd"], math.floor(M.Dist(p.east, p.south) + 0.5)))
+    f.tex:SetTexture(st.arrived and M.ART_HERE or M.ART)
+    pc(f.tex.SetRotation, f.tex, st.rot)
+    if f.glow then f.glow:Show(); f.glow:SetVertexColor(st.r, st.g, st.b) else f.tex:SetVertexColor(st.r, st.g, st.b) end
+    f.txt:SetText(string.format(L["%d yd"], math.floor(st.dist + 0.5)))
+    f.sub:SetText(label .. (st.eta and (" - " .. M.FmtETA(st.eta)) or ""))
     f:Show()
+    pulse(f, st.arrived)
 end
 
 -- ~10 Hz while there are marks (no OnUpdate otherwise)
@@ -362,21 +538,22 @@ function M.Clear(quiet)
     if M.waypoint then local C = _G.C_Map; if C then pc(C.ClearUserWaypoint) end; M.waypoint = false end
     for _, f in ipairs(mini) do f:Hide() end
     for _, f in ipairs(worldPins) do f:Hide() end
-    if arrow then arrow:Hide() end
+    if arrow then pulse(arrow, false); arrow:Hide() end
     stopDriver()
     if had and not quiet then say(L["Marks cleared."]) end
 end
 
 -- mark points ({ zone, x, y, label }); keep = add to the existing marks (shift-click), else replace them.
 -- -> number of points marked
-function M.Set(points, keep)
+function M.Set(points, keep, noTomTom)
     if not keep then M.Clear(true) end
+    cfg().hidden = false
     local n = 0
     for _, q in ipairs(points or {}) do
         local x, y = tonumber(q.x), tonumber(q.y)
-        local map = type(q.zone) == "string" and mapOf(q.zone)
+        local map = tonumber(q.map) or (type(q.zone) == "string" and mapOf(q.zone)) -- a client uiMapID wins over a name lookup
         if x and y and map and #M.points < 24 then
-            local p = { zone = q.zone, x = x, y = y, label = q.label, map = map }
+            local p = { zone = q.zone, x = x, y = y, label = q.label, map = map, kind = q.kind, n = q.n, current = q.current }
             local w, inst = world(map, x, y)
             if w then p.wx, p.wy, p.wi = w.x, w.y, inst end
             M.points[#M.points + 1] = p
@@ -394,7 +571,7 @@ function M.Set(points, keep)
     if g and W and W.Native and W.Native({ map = g.map, x = g.x, y = g.y, text = g.label or "John" }) then M.waypoint = true end
     local T = _G.TomTom
     tomtomClear()
-    if g and type(T) == "table" and type(T.AddWaypoint) == "function" then
+    if g and not noTomTom and type(T) == "table" and type(T.AddWaypoint) == "function" then
         local ok, uid = pcall(T.AddWaypoint, T, g.map, g.x / 100, g.y / 100, { title = "John: " .. (g.label or g.zone), persistent = false })
         if ok and uid then M.uids, M.tomtom = { uid }, true end
     end
@@ -404,6 +581,20 @@ function M.Set(points, keep)
     placeArrow()
     ensureDriver()
     return n
+end
+
+local UI = ns.UI
+if UI and type(UI.Slash) == "function" then
+    local old = UI.Slash
+    UI.Slash = function(msg)
+        local w, r = tostring(msg or ""):match("^%s*(%S+)%s*(.-)%s*$")
+        if w and w:lower() == "arrow" then return M.ArrowCommand(r) end
+        return old(msg)
+    end
+    if _G.SlashCmdList then _G.SlashCmdList["TORPORSIM"] = UI.Slash end
+    if type(UI.Commands) == "table" then
+        UI.Commands[#UI.Commands + 1] = { "Windows & guides", { "arrow" }, "/tsim arrow scale 0.6-2.0|lock|unlock|show|hide|reset", "the direction arrow: size, lock its place, hide it", function(r) return M.ArrowCommand(r) end }
+    end
 end
 
 return M

@@ -79,7 +79,10 @@ function Comm.RefreshRoster()
     local r, rs = {}, {}
     for i = 1, math.min(n, 1000) do
         local ok2, name = pcall(info, i)
-        if ok2 and type(name) == "string" then r[norm(name)] = true; if not name:find("-", 1, true) then rs[short(name)] = true end end
+        if ok2 and type(name) == "string" then
+            r[norm(name)] = true; if not name:find("-", 1, true) then rs[short(name)] = true end
+            local k = ns.NameKey and ns.NameKey(name); if k then r[k] = true end -- "First Surname" (ns.FullName): senders may add "-PvP"
+        end
     end
     roster, rosterShort, rosterAt = r, rs, Comm.Now()
     return true
@@ -90,9 +93,10 @@ local function inGuildSelf()
 end
 function Comm.InGuild(sender)
     if not inGuildSelf() or type(sender) ~= "string" or sender == "" then return false end
-    return roster[norm(sender)] == true or rosterShort[short(sender)] == true
+    return roster[norm(sender)] == true or rosterShort[short(sender)] == true or (ns.NameKey and roster[ns.NameKey(sender) or ""] == true) or false
 end
 local function isMe(sender)
+    if ns.IsMe then return ns.IsMe(sender) end
     local n = _G.UnitName and _G.UnitName("player")
     return n and short(sender) == short(n)
 end
@@ -126,20 +130,36 @@ function Comm.Send(kind, payload, opts)
 end
 function Comm.QueueSize() return qn end
 
--- sends what the bucket allows; `t` is a clock for tests. Waits (does not drop) in combat and in instances.
+-- sends what the bucket allows; `t` is a clock for tests. Waits (does not drop) in combat and in instances, except the small
+-- kinds in INSTANCE_OK (position), which still go out of combat inside a dungeon so the guild map can show it.
+Comm.INSTANCE_OK = { P = true }
+local function frameKind(f) return type(f) == "string" and f:match("^[^|]*|(%a)|") end
 function Comm.Pump(t)
     t = t or Comm.Now()
     local dt = lastPump and math.max(0, t - lastPump) or 0
     lastPump = t
     tokens = math.min(Comm.BURST, tokens + dt * Comm.RATE)
     if qn == 0 then return 0 end
-    if inCombat() or inInstance() then pumpSoon(); return 0 end
+    if inCombat() then pumpSoon(); return 0 end
+    local inst = inInstance()
     local sent = 0
     while tokens >= 1 and qn > 0 do
-        local q = #queue.NORMAL > 0 and queue.NORMAL or queue.BULK
-        local f = table.remove(q, 1)
-        qn = qn - 1; tokens = tokens - 1
-        if Comm.raw(f) then sent = sent + 1; Comm.stats.sent = Comm.stats.sent + 1 end
+        local q, i = #queue.NORMAL > 0 and queue.NORMAL or queue.BULK, 1
+        if inst then -- only INSTANCE_OK frames, from either queue; the rest waits
+            q, i = nil, nil
+            for _, qq in ipairs({ queue.NORMAL, queue.BULK }) do
+                for j, f in ipairs(qq) do if Comm.INSTANCE_OK[frameKind(f)] then q, i = qq, j; break end end
+                if q then break end
+            end
+            if not q then break end
+        end
+        local f = table.remove(q, i)
+        qn = qn - 1
+        local h = handlers[frameKind(f) or ""]
+        if not (h and h.need and not consent(h.need)) then -- a No given while it waited (combat, instance): dropped, never sent
+            tokens = tokens - 1
+            if Comm.raw(f) then sent = sent + 1; Comm.stats.sent = Comm.stats.sent + 1 end
+        end
     end
     if qn > 0 then pumpSoon() end
     return sent
@@ -212,6 +232,17 @@ function Comm.Syncers()
     end
     table.sort(out)
     return out
+end
+
+-- network dot: off = no "net" consent; ok = consent and (I run TorporSync or one is online); partial otherwise.
+-- peers = guildmates with TorporSim heard (hello) in the last 25 min and still in the roster
+function Comm.Health()
+    local me, syn, t, peers = Comm.SyncerFlag(), Comm.Syncers(), Comm.Now(), 0
+    for name, p in pairs(Comm.peers) do
+        if t - p.seen < Comm.HELLO_EVERY * 2.5 and Comm.InGuild(name) then peers = peers + 1 end
+    end
+    local state = not consent("net") and "off" or ((me or #syn > 0) and "ok" or "partial")
+    return { state = state, peers = peers, syncers = syn, me = me }
 end
 
 ---------------------------------------------------------------- events

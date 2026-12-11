@@ -54,7 +54,7 @@ local function hm(sec)
     if sec >= 3600 then return string.format("%dh%02dm", sec / 3600, sec % 3600 / 60) end
     return string.format("%dm", sec / 60)
 end
-local function gold(c) return string.format("%dg %ds", c / 10000, c % 10000 / 100) end
+local function gold(c) local T = ns.Theme; return T and T.Coin and T.Coin(c) or tostring(c) end -- the coin colours
 
 function S.Text()
     local r = S.Stats()
@@ -65,6 +65,8 @@ function S.Text()
     if r.rested then l[#l + 1] = "Rested " .. r.rested .. "% of level" end
     l[#l + 1] = string.format("Quests %d  Kills %d  Deaths %d", r.quests, r.kills, r.deaths)
     l[#l + 1] = "Gold +" .. gold(r.gain) .. " / -" .. gold(r.spent) .. "  Loot " .. r.loot
+    local fl = ns.Fights and ns.Fights.Text()
+    if fl and fl ~= "" then l[#l + 1] = fl end
     local tl = S.TimerLeft()
     if tl then l[#l + 1] = "Timer: " .. hm(math.max(0, tl)) .. " left" end
     return table.concat(l, "\n")

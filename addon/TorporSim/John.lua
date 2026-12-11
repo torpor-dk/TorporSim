@@ -20,6 +20,9 @@ _G.TorporSim = ns
 ns.L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
 local L = ns.L
 local J = {}
+J.BUBBLE = "Interface\\AddOns\\TorporSim\\Media\\john_bubble.tga"
+J.PORTRAIT = "Interface\\AddOns\\TorporSim\\Media\\john_portrait.tga"
+J.SPIN = "Interface\\AddOns\\TorporSim\\Media\\loading_spinner.tga"
 ns.John = J
 
 J.SLOTS, J.WARN_AT = 60, 50
@@ -114,7 +117,7 @@ local function bagInfo(question)
     local free, items = 0, {}
     local q = tostring(question or ""):lower()
     local seen, kinds = false, 0
-    for bag = 0, tonumber(_G.NUM_BAG_SLOTS) or 4 do
+    for _, bag in ipairs(ns.BagIDs()) do
         if type(freeFn) == "function" then local ok, f = pcall(freeFn, bag); if ok and tonumber(f) then free = free + f; seen = true end end
         if type(slotsFn) == "function" and type(linkFn) == "function" then
             local ok, n = pcall(slotsFn, bag)
@@ -180,7 +183,11 @@ function J.Links(text)
             else out[#out + 1] = "|"; i = i + 1 end
         end
     end
-    return (table.concat(out):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")), links
+    return J.Normalize(table.concat(out)), links
+end
+-- a question as John reads it: trimmed, one space between words, no space before punctuation ("Coldbringer ?" -> "Coldbringer?")
+function J.Normalize(text)
+    return (tostring(text or ""):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""):gsub(" ([%?%.!,;:])", "%1"))
 end
 
 -- the live snapshot: compact keys, in the order they are dropped when the question and snapshot do not fit the chat lines (J.Pack)
@@ -350,19 +357,29 @@ function J.Speak(text)
     return (pcall(V.SpeakText, voice, text, dest, 0, 100))
 end
 
--- the answer's map points from the inbox: { { zone, x, y, label } ... } (at most 12, x and y 0-100), or nil
+-- the answer's map points from the inbox: { { zone, x, y, label, n, kind, map } ... } (at most 30, x and y 0-100), or nil.
+-- n (route step, int 1-30) and kind are kept only when valid; a pin may name a uiMapID instead of a zone. Numbered pins come sorted by n.
+local KINDS = { pickup = true, objective = true, turnin = true, travel = true, hearth = true, train = true, entrance = true, boss = true }
 local function cleanPins(v)
     if type(v) ~= "table" then return nil end
-    local out = {}
+    local out, routed = {}, false
     for _, p in ipairs(v) do
-        if #out >= 12 then break end
+        if #out >= 30 then break end
         local x, y = type(p) == "table" and tonumber(p.x), type(p) == "table" and tonumber(p.y)
-        if x and y and x >= 0 and x <= 100 and y >= 0 and y <= 100 and type(p.zone) == "string" and p.zone ~= "" then
-            out[#out + 1] = { zone = cut(p.zone, 60), x = x, y = y, label = cut(p.label or "", 60) }
+        local map = type(p) == "table" and tonumber(p.map) or nil
+        local zone = type(p) == "table" and type(p.zone) == "string" and p.zone ~= "" and cut(p.zone, 60) or nil
+        if x and y and x >= 0 and x <= 100 and y >= 0 and y <= 100 and (zone or map) then
+            local n = tonumber(p.n)
+            if n and (n < 1 or n > 30 or n ~= math.floor(n)) then n = nil end
+            routed = routed or n ~= nil
+            out[#out + 1] = { zone = zone or "", x = x, y = y, label = cut(p.label or "", 60), n = n, map = map, kind = KINDS[p.kind] and p.kind or nil, k = #out }
         end
     end
+    if routed then table.sort(out, function(a, b) return (a.n or 99) < (b.n or 99) or ((a.n or 99) == (b.n or 99) and a.k < b.k) end) end
     return #out > 0 and out or nil
 end
+
+J.CleanPins = cleanPins
 
 -- a read inbox value -> the shown answer (or nil + "empty" / "stale")
 local function accept(v, slot)
@@ -471,9 +488,15 @@ function J.OnLink(link, button)
 end
 
 function J.OnAnswer(a)
+    if TH and TH.Notice then pcall(TH.Notice, "John", L["John's answer arrived"], J.PORTRAIT) end
     if J.Open then pcall(J.Open) end
     if J.Refresh then pcall(J.Refresh, "answer") end
-    if a.pins then J.Mark(a.pins, false) end
+    if a.pins then
+        local W = ns.Way
+        local routed = false
+        for _, p in ipairs(a.pins) do if p.n then routed = true; break end end
+        if not (routed and W and W.RouteStart and W.RouteStart(a.pins) > 0) then J.Mark(a.pins, false) end
+    end
     if a.voice and J.PlayVoice(a.voice) then return end
     J.Speak(a.text)
 end
@@ -583,7 +606,7 @@ local function transcript()
         if a.q then out[#out + 1] = youBlock(a.q) end
         ai = #out + 1
         local when = tonumber(a.ts) and (" " .. TH.Hex("muted", (_G.date or os.date)("%H:%M", a.ts))) or ""
-        out[#out + 1] = TH.Hex("gold", "John") .. when .. "\n" .. linked(a, i)
+        out[#out + 1] = "|T" .. J.PORTRAIT .. ":14|t " .. TH.Hex("gold", "John") .. when .. "\n" .. linked(a, i)
     end
     for _, id in ipairs(order) do if pending[id] then out[#out + 1] = youBlock(pending[id].q) end end
     if #out == 0 then return TH.Hex("muted", L["Type a question below and press Enter. John's answer shows here."]), out end
@@ -597,8 +620,15 @@ function J.StatusText()
     if left > 0 then return string.format(L["John is thinking... (answer in ~%d s, check %d of %d)"], left, cur.step, #cur.sched) end
     return L["John is thinking... (looking for the answer)"]
 end
+-- spinner: one eighth turn per repaint while a question is in flight (rides the existing 1 s ticker), back to 0 when idle
+local spin = 0
+function J.Spin() spin = cur and (spin + 1) % 8 or 0; return spin * math.pi / 4, cur ~= nil end
 function J.SetWait()
     local w = J.win
+    if w and w.spin then
+        local a, on = J.Spin()
+        w.spin:SetShown(on); pcall(w.spin.SetRotation, w.spin, a)
+    end
     if w and not w.copy:IsShown() then w.wait:SetText(J.StatusText()) end
 end
 local ticking, onTick
@@ -724,16 +754,21 @@ function J.Window()
         f:RegisterForDrag("LeftButton"); f:SetScript("OnDragStart", f.StartMoving)
         f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); pcall(self.SetUserPlaced, self, false); savePos(self) end)
         TH.Accent(f, "LEFT", 3)
-        f.portrait = TH.Icon(f, 36); f.portrait:SetPoint("TOPLEFT", 14, -10); f.portrait:SetItem("Interface\\Icons\\INV_Misc_Book_11")
+        f.portrait = TH.Icon(f, 36); f.portrait:SetPoint("TOPLEFT", 14, -10); f.portrait:SetItem(J.PORTRAIT)
         f.title = TH.Heading(f, "John", 14); f.title:SetPoint("TOPLEFT", f.portrait, "TOPRIGHT", 8, -2)
-        f.status = TH.Text(f, "", TH.C.muted); f.status:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -4); f.status:SetPoint("RIGHT", -64, 0); f.status:SetWordWrap(false)
+        f.status = TH.Text(f, "", TH.C.muted); f.status:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -4); f.status:SetPoint("RIGHT", -124, 0); f.status:SetWordWrap(false)
         local close = TH.Button(f, "X", 22, function() f:Hide() end, false, 20); close:SetPoint("TOPRIGHT", -6, -6)
         close.tip = L["Close (Esc)"]
         f.info = TH.Button(f, "i", 20, nil, false, 20); f.info:SetPoint("RIGHT", close, "LEFT", -4, 0) -- the technical line is its tooltip (set in Refresh)
+        f.todo = TH.Button(f, L["To-do"], 56, function() if ns.UI and ns.UI.Open then ns.UI.Open("john") end end, false, 20); f.todo:SetPoint("RIGHT", f.info, "LEFT", -4, 0)
+        f.todo.tip = L["John's to-do list: jobs, what to sell, gold goals, and your bags on every character"]
         local rule = TH.Fill(f, TH.C.border); rule:SetHeight(1); rule:SetPoint("TOPLEFT", 12, -54); rule:SetPoint("TOPRIGHT", -12, -54)
         f.scroll = CF("ScrollFrame", "TorporSimJohnScroll", f, "UIPanelScrollFrameTemplate")
         local sf = f.scroll
         sf:SetPoint("TOPLEFT", 12, -60); sf:SetPoint("BOTTOMRIGHT", -30, 92)
+        f.bubble = f:CreateTexture(nil, "BACKGROUND") -- owner art: john_bubble.tga, tail bottom-left, John's portrait sits at the tail
+        f.bubble:SetTexture(J.BUBBLE); f.bubble:SetPoint("TOPLEFT", 6, -56); f.bubble:SetPoint("BOTTOMRIGHT", -6, 66)
+        f.tail = f:CreateTexture(nil, "ARTWORK"); f.tail:SetSize(26, 26); f.tail:SetPoint("BOTTOMLEFT", 10, 64); f.tail:SetTexture(J.PORTRAIT)
         f.child = CF("Frame", nil, sf); f.child:SetSize(sw - 42, 20); sf:SetScrollChild(f.child)
         f.body = f.child:CreateFontString(nil, "OVERLAY", FONT_OBJ[setting("johnFont")] or FONT_OBJ.normal)
         f.body:SetPoint("TOPLEFT", 4, -4); f.body:SetWidth(sw - 50); f.body:SetJustifyH("LEFT"); f.body:SetJustifyV("TOP"); f.body:SetWordWrap(true)
@@ -745,9 +780,10 @@ function J.Window()
         f.newBtn = TH.Button(f, L["New answer v"], 104, function() J.JumpDown() end, true, 20)
         f.newBtn:SetPoint("BOTTOM", sf, "BOTTOM", 0, 6); pcall(f.newBtn.SetFrameLevel, f.newBtn, (tonumber(f:GetFrameLevel()) or 1) + 10); f.newBtn:Hide()
         f.newBtn.tip = L["Jump to John's newest answer"]
-        f.wait = TH.Text(f, "", TH.C.muted); f.wait:SetPoint("BOTTOMLEFT", 16, 70); f.wait:SetPoint("RIGHT", -16, 0); f.wait:SetWordWrap(false)
+        f.spin = f:CreateTexture(nil, "OVERLAY"); f.spin:SetSize(16, 16); f.spin:SetPoint("BOTTOMLEFT", 42, 68); f.spin:SetTexture(J.SPIN); f.spin:Hide()
+        f.wait = TH.Text(f, "", TH.C.muted); f.wait:SetPoint("BOTTOMLEFT", 62, 70); f.wait:SetPoint("RIGHT", -16, 0); f.wait:SetWordWrap(false)
         f.copy = CF("EditBox", nil, f, "InputBoxTemplate") -- the Copy button shows it with the line selected: Ctrl-C
-        f.copy:SetAutoFocus(false); f.copy:SetHeight(20); f.copy:SetPoint("BOTTOMLEFT", 20, 66); f.copy:SetPoint("RIGHT", -16, 0)
+        f.copy:SetAutoFocus(false); f.copy:SetHeight(20); f.copy:SetPoint("BOTTOMLEFT", 42, 66); f.copy:SetPoint("RIGHT", -16, 0)
         f.copy.value = ""
         f.copy:SetScript("OnTextChanged", function(self) if self:GetText() ~= self.value then self:SetText(self.value) end end) -- a copy box: select and Ctrl-C only
         f.copy:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)

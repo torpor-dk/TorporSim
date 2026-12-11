@@ -73,18 +73,39 @@ pub fn install(addons: &Path) -> Result<()> {
 /// TorporSim_Guild/Sync.lua (sync-protocol section 1): `TorporSimSync = { syncer = true, ts = <now>, acked = { "<kid>.<bid>", ... } }`.
 /// Skipped when TorporSim_Guild is not installed yet (down-sync writes it after laying the folder down).
 pub fn write_sync(addons: &Path, new_acked: &[String]) -> Result<()> {
+    write_sync_with(addons, new_acked, None)
+}
+/// `updates`: Some = the freshly fetched signed payloads (already `api::update_ok`; re-checked here), None = keep what the file has.
+pub fn write_sync_with(addons: &Path, new_acked: &[String], updates: Option<&[String]>) -> Result<()> {
+    write_sync_lists(addons, new_acked, updates, None)
+}
+/// ... and `lists`: Some = the member's own lists just fetched (mylists::clean), None = keep the file's (when mylists::ok).
+pub fn write_sync_lists(addons: &Path, new_acked: &[String], updates: Option<&[String]>, lists: Option<&str>) -> Result<()> {
     let d = addons.join(crate::down::ADDON);
     if !d.is_dir() {
         return Ok(());
     }
     let mut acked: Vec<String> = vec![];
+    let mut kept: Vec<String> = vec![];
+    let mut kept_lists: Option<String> = None;
     if let Ok(t) = fs::read_to_string(d.join("Sync.lua"))
         && let Ok(v) = crate::lua::parse_file(&t)
-        && let Some(crate::lua::Lv::Table(a)) = v.first().and_then(|(_, v)| v.get("acked"))
     {
-        acked = a.iter().filter_map(|(_, x)| x.str().map(String::from)).collect();
+        let strs = |k: &str| match v.first().and_then(|(_, v)| v.get(k)) {
+            Some(crate::lua::Lv::Table(a)) => a.iter().filter_map(|(_, x)| x.str().map(String::from)).collect(),
+            _ => vec![],
+        };
+        acked = strs("acked");
+        kept = strs("updates");
+        kept_lists = v.first().and_then(|(_, v)| v.get("lists")).and_then(|x| x.str()).filter(|s| crate::mylists::ok(s)).map(String::from);
     }
-    for a in new_acked.iter().filter(|a| a.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')) {
+    let lists = lists.filter(|s| crate::mylists::ok(s)).map(String::from).or(kept_lists);
+    let ups: Vec<String> = match updates {
+        Some(u) => u.iter().filter(|p| crate::api::update_ok(p)).take(crate::api::MAX_UPDATES).cloned().collect(),
+        None => kept.into_iter().filter(|p| crate::api::update_ok(p)).collect(),
+    };
+    // relay `<kid>.<bid>`, order outbox `o.<oid>` / `x.<oid>.<reason>` (orders.rs)
+    for a in new_acked.iter().filter(|a| a.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')) {
         if !acked.contains(a) {
             acked.push(a.clone());
         }
@@ -92,7 +113,8 @@ pub fn write_sync(addons: &Path, new_acked: &[String]) -> Result<()> {
     acked.drain(..acked.len().saturating_sub(100));
     let list: Vec<String> = acked.iter().map(|a| lua_str(a)).collect();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    fsx::write_atomic(&d.join("Sync.lua"), format!("TorporSimSync = {{ syncer = true, ts = {now}, acked = {{ {} }} }}\n", list.join(", ")).as_bytes())
+    let lists = lists.map(|l| format!(", lists = {}", lua_str(&l))).unwrap_or_default();
+    fsx::write_atomic(&d.join("Sync.lua"), format!("TorporSimSync = {{ syncer = true, ts = {now}, acked = {{ {} }}, updates = {{ {} }}{lists} }}\n", list.join(", "), ups.iter().map(|u| lua_str(u)).collect::<Vec<_>>().join(", ")).as_bytes())
 }
 
 /// A new game session: forget used inbox slots and blank their files, so a stale answer can never be loaded.
@@ -128,6 +150,31 @@ pub fn pick(ib: u8, ts: u64, reads: &[u64], a: f64) -> Option<u8> {
     ib.checked_add(k as u8).filter(|n| *n <= SLOTS)
 }
 
+use crate::api::Pin;
+pub const MAX_PINS: usize = 30;
+const KINDS: [&str; 8] = ["pickup", "objective", "turnin", "travel", "hearth", "train", "entrance", "boss"];
+
+/// a pin needs a place (zone name or map id) and finite coordinates inside the map
+fn pin_ok(p: &Pin) -> bool {
+    (!p.zone.is_empty() || p.map.is_some_and(|m| m > 0)) && (0.0..=100.0).contains(&p.x) && (0.0..=100.0).contains(&p.y)
+}
+
+/// n (1-30) and kind (known list) are written only when valid, so a bad value degrades to a plain point
+fn pin_lua(p: &Pin) -> String {
+    let mut s = format!("{{ zone = {}, x = {}, y = {}, label = {}", lua_str(&p.zone), p.x, p.y, lua_str(&p.label));
+    if let Some(n) = p.n.filter(|n| (1..=MAX_PINS as i64).contains(n)) {
+        s.push_str(&format!(", n = {n}"));
+    }
+    if let Some(k) = p.kind.as_deref().filter(|k| KINDS.contains(k)) {
+        s.push_str(&format!(", kind = {}", lua_str(k)));
+    }
+    if let Some(m) = p.map.filter(|m| *m > 0) {
+        s.push_str(&format!(", map = {m}"));
+    }
+    s.push_str(" }");
+    s
+}
+
 /// Write the answer into the inbox the addon will read next after `now` (see `pick`). `voice = "slotNN"` goes in the entry when the
 /// answer was spoken into that voice slot. None: unknown question, or every read has passed or is out of slots (the answer is dropped).
 pub fn deliver_with(addons: &Path, st: &mut State, a: &Answer, voice: Option<u8>, now: f64) -> Result<Option<u8>> {
@@ -142,8 +189,8 @@ pub fn deliver_with(addons: &Path, st: &mut State, a: &Answer, voice: Option<u8>
     if let Some(c) = &a.copy {
         t.push_str(&format!(", copy = {}", lua_str(c)));
     }
-    if !a.pins.is_empty() {
-        let pins: Vec<String> = a.pins.iter().take(12).map(|p| format!("{{ zone = {}, x = {}, y = {}, label = {} }}", lua_str(&p.zone), p.x, p.y, lua_str(&p.label))).collect();
+    let pins: Vec<String> = a.pins.iter().filter(|p| pin_ok(p)).take(MAX_PINS).map(pin_lua).collect();
+    if !pins.is_empty() {
         t.push_str(&format!(", pins = {{ {} }}", pins.join(", ")));
     }
     if let Some(v) = voice {
@@ -250,12 +297,31 @@ mod tests {
         assert_eq!(v[0].1.get("text").unwrap().str(), Some("Go to \"Booty Bay\"\nline2 \\ ü"));
         // /way line and map points pass through to the entry (the addon marks them)
         note_ask(&mut st, "p", 9, ts, vec![]);
-        let rich = Answer { copy: Some("/way Stranglethorn Vale 27.0 77.1".into()), pins: vec![Pin { zone: "Stranglethorn Vale".into(), x: 27.0, y: 77.1, label: "Bloodscalp \"Troll\"".into() }], ..ans("p") };
+        let rich = Answer { copy: Some("/way Stranglethorn Vale 27.0 77.1".into()), pins: vec![Pin { zone: "Stranglethorn Vale".into(), x: 27.0, y: 77.1, label: "Bloodscalp \"Troll\"".into(), ..Default::default() }], ..ans("p") };
         assert_eq!(deliver_with(ad, &mut st, &rich, None, ts as f64).unwrap(), Some(9));
         let f = fs::read_to_string(ad.join("TorporSim_Inbox09/Inbox.lua")).unwrap();
         let v = crate::lua::parse_file(&f).unwrap();
         assert_eq!(v[0].1.get("copy").unwrap().str(), Some("/way Stranglethorn Vale 27.0 77.1"));
         assert!(f.contains("pins = { { zone = \"Stranglethorn Vale\", x = 27, y = 77.1, label = \"Bloodscalp \\\"Troll\\\"\" } }"), "{f}");
+        // route pins: n/kind/map validated, up to 30, bad values dropped, unplaceable pins skipped
+        note_ask(&mut st, "r", 9, ts, vec![]);
+        let mk = |i: i64| Pin { zone: "Elwynn Forest".into(), x: 1.5, y: 2.0, label: format!("{i}. x"), n: Some(i), kind: Some("pickup".into()), map: None };
+        let mut pins: Vec<Pin> = (1..=35).map(mk).collect();
+        pins[1].n = Some(31);
+        pins[2].kind = Some("bogus".into());
+        pins[3].zone = String::new();
+        pins[4].zone = String::new();
+        pins[4].map = Some(1429);
+        let route = Answer { pins, ..ans("r") };
+        assert_eq!(deliver_with(ad, &mut st, &route, None, ts as f64).unwrap(), Some(9));
+        let f = fs::read_to_string(ad.join("TorporSim_Inbox09/Inbox.lua")).unwrap();
+        let v = crate::lua::parse_file(&f).unwrap();
+        assert_eq!(f.matches("label =").count(), 30, "30 of 34 placeable pins");
+        assert!(f.contains("label = \"2. x\", kind = \"pickup\" }"), "n=31 dropped: {f}");
+        assert!(f.contains("label = \"3. x\", n = 3 }"), "bad kind dropped: {f}");
+        assert!(f.contains("x = 1.5, y = 2, label = \"5. x\", n = 5, kind = \"pickup\", map = 1429 }"), "{f}");
+        assert!(!f.contains("\"4. x\""), "no zone and no map: skipped");
+        assert!(v[0].1.get("pins").is_some());
         note_ask(&mut st, "d", 1, ts, vec![]);
         assert!(observe_session(ad, &mut st, "s2").unwrap());
         assert_eq!((st.used_slots.clone(), st.asks.len()), (vec![], 0));
@@ -288,5 +354,35 @@ mod tests {
         assert_eq!(v[0].1.get("syncer"), Some(&crate::lua::Lv::Bool(true)));
         assert!(v[0].1.get("ts").unwrap().num().unwrap() > 1.7e9);
         assert!(s.contains("acked = { \"abcd1234\", \"zz99\" }"));
+    }
+    #[test]
+    fn sync_updates_written_kept_and_filtered() {
+        let t = tempfile::tempdir().unwrap();
+        let g = t.path().join("TorporSim_Guild");
+        fs::create_dir(&g).unwrap();
+        let (a, b) = ("0123456789abcdef.aaa.bbb".to_string(), "fedcba9876543210.c-_.d-_".to_string());
+        let read = || {
+            let s = fs::read_to_string(g.join("Sync.lua")).unwrap();
+            let v = crate::lua::parse_file(&s).unwrap();
+            let u = match v[0].1.get("updates") {
+                Some(crate::lua::Lv::Table(x)) => x.iter().filter_map(|(_, x)| x.str().map(String::from)).collect::<Vec<_>>(),
+                _ => panic!("no updates: {s}"),
+            };
+            (s, u)
+        };
+        let evil = "0123456789abcdef.a\"]].b".to_string();
+        write_sync_with(t.path(), &["k1.b1".into()], Some(&[a.clone(), evil, b.clone()])).unwrap();
+        let (s, u) = read();
+        assert_eq!(u, vec![a.clone(), b.clone()]);
+        assert!(s.contains("acked = { \"k1.b1\" }"), "{s}");
+        // fetch failed / not due: None keeps the old updates and the acked list
+        write_sync_with(t.path(), &["k2.b2".into()], None).unwrap();
+        write_sync(t.path(), &[]).unwrap();
+        let (s, u) = read();
+        assert_eq!(u, vec![a, b]);
+        assert!(s.contains("\"k1.b1\", \"k2.b2\""), "{s}");
+        // an empty fresh list does clear them
+        write_sync_with(t.path(), &[], Some(&[])).unwrap();
+        assert!(read().1.is_empty());
     }
 }

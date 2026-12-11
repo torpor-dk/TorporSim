@@ -68,6 +68,15 @@ function T.test_bg_weekend_kind_pvp()
     assert(c[1].kind == "pvp" and c[2].kind == "pvp" and c[3].kind == "holiday")
 end
 
+-- a Call to Arms keeps the holiday text (it may state the honor bonus) for the journal's PvP badge
+function T.test_call_to_arms_keeps_the_holiday_text()
+    local ns = setup()
+    fake({ { d = 2, ev = ev("Call to Arms: Darkspear Islands", "HOLIDAY") } })
+    _G.C_Calendar.GetHolidayInfo = function() return { name = "Call to Arms: Darkspear Islands", description = "25% more honor" } end
+    ns.Calendar.OnEvent("CALENDAR_UPDATE_EVENT_LIST")
+    assert(TorporSimDB.calendar[1].desc == "25% more honor")
+end
+
 function T.test_raid_reset_kind()
     local ns = setup()
     fake({ { d = 2, ev = ev("Molten Core", "RAID_RESET") }, { d = 3, ev = ev("Whatever", "SYSTEM") } })

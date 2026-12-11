@@ -104,6 +104,50 @@ pub fn upload_file(api: &Api, dirs: &Dirs, path: &Path, delays: &[Duration]) -> 
     Ok((sent, acked))
 }
 
+pub type Activity = (String, String, u64, String); // who, type, ts, text
+
+/// Valid TorporSimDB.activityOut entries of one file: who 1-24 letters, known type, ts within 7 days (<= now+300), text <= 80 chars without control chars.
+pub fn activity_in(text: &str, now: u64) -> Vec<Activity> {
+    let mut out = vec![];
+    for (_, v) in lua::parse_file(text).unwrap_or_default() {
+        let Some(lua::Lv::Table(items)) = v.get("activityOut") else { continue };
+        for (_, e) in items {
+            let (Some(who), Some(ty), Some(ts), Some(tx)) = (e.get("who").and_then(|x| x.str()), e.get("type").and_then(|x| x.str()), e.get("ts").and_then(|x| x.num()), e.get("text").and_then(|x| x.str())) else { continue };
+            let ok = (1..=24).contains(&who.chars().count()) && who.chars().all(char::is_alphabetic) && ["lvl", "clear", "prof", "lfg"].contains(&ty) && ts.fract() == 0.0 && ts >= now.saturating_sub(7 * 86400) as f64 && ts <= (now + 300) as f64 && tx.chars().count() <= 80 && !tx.chars().any(char::is_control);
+            if ok {
+                out.push((who.into(), ty.into(), ts as u64, tx.into()));
+            }
+        }
+    }
+    out
+}
+
+/// Dedupe on who+type+ts, newest 40.
+pub fn activity_merge(mut all: Vec<Activity>) -> Vec<Activity> {
+    all.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| (&a.0, &a.1).cmp(&(&b.0, &b.1))));
+    all.dedup_by(|a, b| (&a.0, &a.1, a.2) == (&b.0, &b.1, b.2));
+    all.truncate(40);
+    all
+}
+
+/// Post the activity of all SavedVariables files unless it is what `last` says was posted already. Errors are logged, never returned.
+pub fn post_activity(api: &Api, dirs: &Dirs, wow: &Path, last: &mut Option<u64>) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let all = saved_variable_files(wow).iter().filter_map(|p| std::fs::read_to_string(p).ok()).flat_map(|t| activity_in(&t, now)).collect();
+    let items = activity_merge(all);
+    if items.is_empty() {
+        return;
+    }
+    let h = hash(&format!("{items:?}"));
+    if *last == Some(h) {
+        return;
+    }
+    match api.activity(&items) {
+        Ok(_) => *last = Some(h),
+        Err(e) => dirs.log(&format!("activity upload failed: {e}")),
+    }
+}
+
 /// Collects file-change events; a path is due once it has been quiet for `quiet` (the game writes the file in bursts).
 pub struct Debounce {
     quiet: Duration,
@@ -175,5 +219,32 @@ mod tests {
         let f = extract(t).unwrap();
         assert_eq!(f.chars, vec![r#"{"name":"A"}"#]);
         assert_eq!(f.relay, vec![("kid1".into(), "abcd1234".into(), "AAAA".into())]);
+    }
+
+    #[test]
+    fn activity_validates_dedupes_and_caps() {
+        let now = 1_000_000u64;
+        let it = |w: &str, ty: &str, ts: u64, tx: &str| format!(r#"{{ ["who"] = "{w}", ["type"] = "{ty}", ["ts"] = {ts}, ["text"] = "{tx}" }}"#);
+        let long = "x".repeat(81);
+        let items = [
+            it("Ann", "lvl", now - 10, "ok"),
+            it("Ann", "lvl", now - 10, "dupe"),
+            it("Åse", "clear", now - 20, "ok"),
+            it("", "lvl", now - 10, "ok"),
+            it(&"a".repeat(25), "lvl", now - 10, "ok"),
+            it("O'Neil", "lvl", now - 10, "ok"),
+            it("Bo", "pvp", now - 10, "ok"),
+            it("Bo", "lvl", now - 8 * 86400, "old"),
+            it("Bo", "lvl", now + 301, "future"),
+            it("Bo", "lvl", now - 10, &long),
+            it("Bo", "lvl", now - 10, "a\\nb"),
+        ];
+        let t = format!("TorporSimDB = {{ [\"activityOut\"] = {{ {} }} }}", items.join(", "));
+        let got = activity_in(&t, now);
+        assert_eq!(got.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), vec!["Ann", "Ann", "Åse"]);
+        assert_eq!(activity_merge(got).len(), 2);
+        let many: Vec<Activity> = (0..50).map(|i| ("A".into(), "lvl".into(), i, String::new())).collect();
+        let m = activity_merge(many);
+        assert!(m.len() == 40 && m[0].2 == 49);
     }
 }

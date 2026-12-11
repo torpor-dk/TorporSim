@@ -2,12 +2,15 @@
 ## Title: TorporSim
 ## Notes: Gear Planner, BiS lists, dungeon tracker and exports for wowsim.torpor.dk; gear upgrades for your level; AH scan, professions, guild roster and Warlords Forever PvP lists for aggro.torpor.dk
 ## Author: TorporSim
-## Version: 4.17.0
+## IconTexture: Interface\AddOns\TorporSim\Media\torporsim_icon
+## Version: 4.19.0
 ## X-License: GPL-3.0-or-later
 ## OptionalDeps: OneForAll, TomTom, TorporSim_Guild
 ## SavedVariables: TorporSimDB
 ## SavedVariablesPerCharacter: TorporSimCharDB
 
+Compat.lua
+Diagnostics.lua
 Json.lua
 Theme.lua
 Log.lua
@@ -28,6 +31,9 @@ Level.lua
 Raid.lua
 BiS.lua
 Tracker.lua
+Awards.lua
+RunCard.lua
+History.lua
 Chars.lua
 TalentData.lua
 TalentSpellIDs.lua
@@ -38,10 +44,30 @@ Attune.lua
 Way.lua
 Guide.lua
 AH.lua
+Imported.lua
+PriceHistory.lua
+PriceRule.lua
+Market.lua
+Tooltip.lua
+AuctionTools.lua
+Craft.lua
+Crafts.lua
+Disenchant.lua
 Guild.lua
 War.lua
 All.lua
 Orders.lua
+Shop.lua
+Browse.lua
+Favor.lua
+Books.lua
+Sell.lua
+MarketStats.lua
+Ledger.lua
+LedgerView.lua
+Butler.lua
+Transfer.lua
+Farms.lua
 Zones.lua
 Where.lua
 Ed25519.lua
@@ -51,10 +77,35 @@ Consent.lua
 Comm.lua
 SiteKey.lua
 Updates.lua
+Activity.lua
+LevelUp.lua
+Trail.lua
+TrailEvents.lua
+Positions.lua
+FightReplay.lua
+GuildPrices.lua
+Journey.lua
+FlightTimer.lua
+Fights.lua
+Calls.lua
 Relay.lua
 Strip.lua
 Marks.lua
 John.lua
 GuildData.lua
+JournalArt.lua
+Rep.lua
+Journal.lua
+JournalView.lua
 GuildTabs.lua
+ArmoryView.lua
+Armory.lua
+Planner.lua
+GearSets.lua
+Personal.lua
+MyLists.lua
+DropTable.lua
+GuildChat.lua
 Plugin.lua
+Dump.lua
+Rolls.lua

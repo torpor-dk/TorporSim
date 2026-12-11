@@ -144,34 +144,82 @@ local function request(id)
     if I and I.CreateFromItemID then
         local ok, it = pcall(I.CreateFromItemID, I, id)
         if ok and it and it.ContinueOnItemLoad
-            and pcall(it.ContinueOnItemLoad, it, function() pending[id] = nil; if not rendering then renderVisible() end end) then
+            and pcall(it.ContinueOnItemLoad, it, function() pending[id] = nil; P.ItemLoaded(id); if not rendering then renderVisible() end end) then
             return
         end
     end
     if ev then ev:RegisterEvent("GET_ITEM_INFO_RECEIVED") end
 end
 
--- name, link, icon, quality; name is nil while the item is uncached
+-- the item-info cache (owner 2026-12-09: Browse showed "#2934"): name, quality, icon and item level of every item seen, kept in
+-- TorporSimDB.itemCache[id] = "quality\ticon\tlevel\tname" (one short string an item). Filled whenever the client answers (here, at
+-- scan time through P.Remember, and on each redraw after GET_ITEM_INFO_RECEIVED); read when the client has not loaded the item.
+local function cacheDB() local d = _G.TorporSimDB; if type(d) ~= "table" then return nil end if type(d.itemCache) ~= "table" then d.itemCache = {} end return d.itemCache end
+function P.Cached(id)
+    local c = cacheDB()
+    local s = c and c[tonumber(id) or 0]
+    if type(s) ~= "string" then return nil end
+    local q, ic, lv, n = s:match("^(%d*)\t([^\t]*)\t(%d*)\t(.*)$")
+    if not n or n == "" then return nil end
+    return n, tonumber(q), tonumber(ic) or (ic ~= "" and ic or nil), tonumber(lv)
+end
+local function store(id, name, q, icon, lvl)
+    local c = cacheDB()
+    id = tonumber(id)
+    if not (c and id and type(name) == "string" and name ~= "") then return end
+    local s = (tonumber(q) or "") .. "\t" .. tostring(icon or "") .. "\t" .. (tonumber(lvl) or "") .. "\t" .. name
+    if c[id] ~= s then c[id] = s end
+end
+-- what the client has of an item now, into the cache (no load request): AH scans call it for every item they priced
+function P.Remember(id)
+    local f = (_G.C_Item and _G.C_Item.GetItemInfo) or _G.GetItemInfo
+    local ok, n, _, q, lvl, _, _, _, _, _, ic = pcall(f, id)
+    if ok and n then store(id, n, q, ic, lvl); return true end
+    return false
+end
+-- name, link, icon, quality; name is nil while the item is uncached and not in our cache
 local function getItem(id)
-    local name, link, q, icon
+    local name, link, q, icon, lvl
     local f = (_G.C_Item and _G.C_Item.GetItemInfo) or _G.GetItemInfo
     if f then
-        local ok, n, l, qq = pcall(f, id)
-        if ok then name, link, q = n, l, qq end
+        local ok, n, l, qq, il = pcall(f, id)
+        if ok then name, link, q, lvl = n, l, qq, il end
     end
-    local fi = (_G.C_Item and _G.C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
-    if fi then
-        local ok, _, _, _, _, ic = pcall(fi, id)
-        if ok then icon = ic end
+    local C = _G.C_Item
+    if C and C.GetItemIconByID then local ok, ic = pcall(C.GetItemIconByID, id); if ok then icon = ic end end
+    if not icon then
+        local fi = (C and C.GetItemInfoInstant) or _G.GetItemInfoInstant
+        if fi then local ok, _, _, _, _, ic = pcall(fi, id); if ok then icon = ic end end
     end
-    if not name then request(id) end
-    return name, link, icon, q
+    if name then store(id, name, q, icon, lvl); return name, link, icon, q end
+    if C and C.GetItemNameByID then local ok, n = pcall(C.GetItemNameByID, id); if ok and type(n) == "string" and n ~= "" then name = n end end
+    local cn, cq, cic = P.Cached(id)
+    request(id) -- the full info (quality, link) comes in; the rows redraw
+    if icon == 134400 and cic then icon = cic end -- the client's red "?" (INV_Misc_QuestionMark) for an unloaded item: the cached icon wins
+    return name or cn, link, icon or cic, q or cq
 end
 P.GetItem = getItem
+-- one bus for "an item's data arrived" (owner 2026-12-11: "#ID" and "?" stayed in Cheap upgrades, John's To-do, Browse and Item sets
+-- after the item had loaded): the ContinueOnItemLoad callback, GET_ITEM_INFO_RECEIVED and ITEM_DATA_LOAD_RESULT all land here, the
+-- item goes into the cache, and every subscriber redraws at most once a second with the ids that arrived: fn({[id] = true})
+-- (the Market's cache warming loads ~160 items a second: one redraw per second, not one per load)
+local loadSubs, loadIds = {}, nil
+function P.OnItemLoaded(fn) if type(fn) == "function" then loadSubs[#loadSubs + 1] = fn end end
+function P.ItemLoaded(id)
+    id = tonumber(id)
+    if not id then return end
+    P.Remember(id)
+    if loadIds then loadIds[id] = true; return end
+    loadIds = { [id] = true }
+    local function run() local ids = loadIds; loadIds = nil; for _, fn in ipairs(loadSubs) do pcall(fn, ids) end end
+    local T = _G.C_Timer
+    if T and T.After then T.After(1, run) else run() end
+end
 
 local function qcolor(q)
-    if q and _G.GetItemQualityColor then
-        local ok, r, g, b = pcall(_G.GetItemQualityColor, q)
+    local f = (_G.C_Item and _G.C_Item.GetItemQualityColor) or _G.GetItemQualityColor
+    if q and f then
+        local ok, r, g, b = pcall(f, q)
         if ok and r then return r, g, b end
     end
     return 1, 1, 1
@@ -214,13 +262,14 @@ local function layout(b)
     local d = b.d or {}
     local c = P.Columns(tonumber(b:GetWidth()), d.right ~= nil, d.tag == nil)
     b.tag:SetWidth(math.max(1, c.tag - 2))
-    b.icon1:ClearAllPoints(); b.icon1:SetPoint("TOPLEFT", c.x1, -3)
+    b.icon1:ClearAllPoints(); b.icon1:SetPoint("TOPLEFT", c.x1, -4)
     b.name1:ClearAllPoints(); b.name1:SetPoint("LEFT", b.icon1, "RIGHT", 3, 0); b.name1:SetWidth(c.name1)
-    b.arrow:ClearAllPoints(); b.arrow:SetPoint("TOPLEFT", c.xa + 3, -3)
-    b.icon2:ClearAllPoints(); b.icon2:SetPoint("TOPLEFT", c.x2, -3)
+    b.arrow:ClearAllPoints(); b.arrow:SetPoint("TOPLEFT", c.xa + 3, -4)
+    b.icon2:ClearAllPoints(); b.icon2:SetPoint("TOPLEFT", c.x2, -4)
     b.name2:SetWidth(math.max(1, c.name2))
     b.gain:SetWidth(c.gain)
-    b.sub:SetPoint("BOTTOMLEFT", c.x1, 3)
+    b.gain:ClearAllPoints(); b.gain:SetPoint("TOPRIGHT", -4, -5)
+    b.sub:ClearAllPoints(); b.sub:SetPoint("BOTTOMLEFT", c.x1, 6); b.sub:SetPoint("BOTTOMRIGHT", -24, 6)
 end
 
 -- d = {tag (nil: no slot column), tagColor, left = itemId, leftText, leftStar, leftTwoHand, right = itemId, rightStar, rightTwoHand,
@@ -230,6 +279,7 @@ local function setRow(b, d)
     if d.header then -- section header: Cinzel in gold with a rule, counts on the right
         b.tag:SetText(""); b.icon1:Hide(); b.icon2:Hide(); b.arrow:Hide(); b.name1:SetText(""); b.name2:SetText(""); b.status:Hide()
         b.head:SetText(d.header); b.head:Show(); b.rule:Show()
+        b.gain:ClearAllPoints(); b.gain:SetPoint("BOTTOMRIGHT", -4, 7) -- on the heading's line, so the rule between them is level
         local c = d.headerColor or TH().C.gold
         b.head:SetTextColor(c[1], c[2], c[3])
         if d.selected then b.mark:Show() else b.mark:Hide() end
@@ -263,8 +313,10 @@ function P.Row(parent)
     local b = CreateFrame("Button", nil, parent)
     b:SetHeight(ROWH)
     b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
-    local line = Th.Fill(b, { 1, 1, 1, 0.04 }, "BACKGROUND"); line:SetHeight(1) -- faint row divider
-    line:SetPoint("BOTTOMLEFT", 4, 0); line:SetPoint("BOTTOMRIGHT", -4, 0)
+    -- row divider on the row's bottom edge, under the source line: icons start 4 px below the top, the source line ends 6 px above
+    -- the bottom, so the line never meets an icon or text (owner screenshot 2026-12-08: it ran through the icons)
+    local line = Th.Fill(b, { 1, 1, 1, 0.06 }, "BACKGROUND"); line:SetHeight(1)
+    line:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 4, 1); line:SetPoint("TOPRIGHT", b, "BOTTOMRIGHT", -4, 1)
     b.tag = fs(b, "GameFontNormalSmall"); b.tag:SetPoint("TOPLEFT", 4, -5); b.tag:SetJustifyH("LEFT"); b.tag:SetWordWrap(false)
     b.icon1 = b:CreateTexture(nil, "ARTWORK"); b.icon1:SetSize(16, 16)
     b.name1 = fs(b, "GameFontHighlightSmall"); b.name1:SetJustifyH("LEFT"); b.name1:SetWordWrap(false)
@@ -275,8 +327,8 @@ function P.Row(parent)
     b.name2 = fs(b, "GameFontHighlightSmall"); b.name2:SetPoint("LEFT", b.icon2, "RIGHT", 3, 0)
     b.name2:SetJustifyH("LEFT"); b.name2:SetWordWrap(false)
     b.gain = fs(b, "GameFontNormalSmall"); b.gain:SetPoint("TOPRIGHT", -4, -5); b.gain:SetJustifyH("RIGHT"); b.gain:SetWordWrap(false)
-    b.sub = Th.Text(b, "", Th.C.muted); b.sub:SetPoint("BOTTOMRIGHT", -24, 4); b.sub:SetWordWrap(false)
-    b.status = b:CreateTexture(nil, "ARTWORK"); b.status:SetSize(14, 14); b.status:SetPoint("BOTTOMRIGHT", -4, 3)
+    b.sub = Th.Text(b, "", Th.C.muted); b.sub:SetPoint("BOTTOMRIGHT", -24, 6); b.sub:SetWordWrap(false)
+    b.status = b:CreateTexture(nil, "ARTWORK"); b.status:SetSize(14, 14); b.status:SetPoint("BOTTOMRIGHT", -4, 5)
     b.head = Th.Heading(b, nil, 11); b.head:SetPoint("BOTTOMLEFT", 8, 7); b.head:Hide()
     b.rule = Th.Fill(b, Th.C.border); b.rule:SetHeight(1); b.rule:Hide()
     b.rule:SetPoint("LEFT", b.head, "RIGHT", 6, 0); b.rule:SetPoint("RIGHT", b.gain, "LEFT", -6, 0)
@@ -520,14 +572,8 @@ local function ahPrice(id)
     return type(e) == "table" and tonumber(e.min) or nil
 end
 
--- 123456 -> "12g 34s"
-function P.Money(c)
-    c = math.floor(tonumber(c) or 0)
-    local g, s = math.floor(c / 10000), math.floor(c / 100) % 100
-    if g > 0 then return string.format("%dg %ds", g, s) end
-    if s > 0 then return string.format("%ds %dc", s, c % 100) end
-    return string.format("%dc", c)
-end
+-- 123456 -> "12g 34s 56c" in the coin colours (Theme.Coin)
+function P.Money(c) return ns.Theme.Coin(c) end
 
 local function addItem(g, it, seen)
     g.items[#g.items + 1] = it
@@ -579,6 +625,8 @@ function P.DropModel(p, env)
             sortItems(boss.items)
             zone.bosses[#zone.bosses + 1] = boss
         end
+        -- an outdoor zone (world drops / rares: Feralas, Tanaris, ...) is no dungeon: its card opens its item list here
+        zone.world = (env.isZone or P.IsZone)(zone.name) or nil
         if zone.total > 0 then m.instances[#m.instances + 1] = zone end
     end
     local order = {}
@@ -619,7 +667,9 @@ function P.DropLeft(m)
             have, tot = have + e.have, tot + e.total
         end
     end
-    sec(L["Dungeons and raids"], m.instances)
+    local zones = {}
+    for _, z in ipairs(m.instances) do if z.world then zones[#zones + 1] = z else have, tot = have + z.have, tot + z.total end end -- dungeons: cards in "All", their loot lives in Dungeons & Raids
+    sec(L["World drops by zone"], zones)
     sec(L["Quests and other sources"], m.groups)
     sec(L["Elsewhere"], m.world.total > 0 and { m.world } or {})
     table.insert(out, 1, { kind = "entry", key = nil, label = L["All"], have = have, total = tot })
@@ -636,13 +686,18 @@ function P.DropFlat(m, sel, hideOwned)
         end
         return n
     end
-    for _, z in ipairs(m.instances) do
-        if sel == nil or sel == z.key then
-            if sel == nil then out[#out + 1] = { kind = "head", label = z.name, have = z.have, total = z.total } end
+    -- dungeons and raids: one line each that opens the instance in Dungeons & Raids (JournalView.lua; its Bosses tab has the wanted list)
+    if sel == nil then
+        for _, z in ipairs(m.instances) do
+            if not z.world and not (hideOwned and z.have >= z.total) then out[#out + 1] = { kind = "jump", label = z.name, have = z.have, total = z.total } end
+        end
+    end
+    for _, z in ipairs(m.instances) do -- an outdoor zone: its bosses / rares and their items
+        if z.world and (sel == nil or sel == z.key) then
             for _, b in ipairs(z.bosses) do
                 local at = #out + 1
-                out[at] = { kind = "boss", boss = b }
-                if items(b.items, b) == 0 then table.remove(out, at) end
+                out[at] = { kind = "head", label = z.name .. ": " .. b.name, have = b.have, total = b.total }
+                if items(b.items) == 0 then table.remove(out, at) end
             end
         end
     end
@@ -659,6 +714,44 @@ function P.DropFlat(m, sel, hideOwned)
     return out
 end
 
+-- is this plan zone an outdoor zone (Zones.lua's questing zones) rather than a dungeon or raid?
+function P.IsZone(name)
+    for _, z in ipairs(type(ns.Zones) == "table" and ns.Zones or {}) do if z.name == name then return true end end
+    return false
+end
+-- "All" as cards, most EP to gain first: one per dungeon (opens it in Dungeons & Raids), outdoor zone and source group (open their
+-- item list). gain = EP of every unowned item with an upgrade, exp = the same weighted by drop chance (items with a known chance),
+-- best = the single best item. delta(id) -> EP gain or nil.
+function P.DropCards(m, delta)
+    local out = {}
+    local function card(e, list, kind)
+        local c = { key = e.key, name = e.name or e.label, have = e.have, total = e.total, gain = 0, exp = 0, kind = kind }
+        for _, it in ipairs(list) do
+            local g = not it.owned and delta and delta(it.id)
+            if g and g > 0 then
+                c.gain = c.gain + g
+                local ch = it.d and tonumber(it.d[4])
+                if ch and ch >= 0 then c.exp = c.exp + g * ch / 1000 end
+                if not c.best or g > c.best.gain then c.best = { id = it.id, gain = g } end
+            end
+        end
+        out[#out + 1] = c
+    end
+    for _, z in ipairs(m.instances or {}) do
+        local all = {}
+        for _, b in ipairs(z.bosses) do for _, it in ipairs(b.items) do all[#all + 1] = it end end
+        card(z, all, z.world and "zone" or "instance")
+    end
+    for _, g in ipairs(m.groups or {}) do card(g, g.items, "group") end
+    if m.world and m.world.total > 0 then card(m.world, m.world.items, "group") end
+    table.sort(out, function(a, b)
+        if a.gain ~= b.gain then return a.gain > b.gain end
+        if (a.total - a.have) ~= (b.total - b.have) then return (a.total - a.have) > (b.total - b.have) end
+        return tostring(a.name) < tostring(b.name)
+    end)
+    return out
+end
+
 local function dropEnv()
     local zoneOf = ns.Zones and type(ns.ItemZone) == "function" and ns.ItemZone or nil -- hook: quest item -> questing zone name
     return { own = ns.OwnedItems and ns.OwnedItems() or {}, ix = ns.Index and ns.Index() or nil, isBoE = isBoE, price = ahPrice, zoneOf = zoneOf }
@@ -672,7 +765,7 @@ function P.DropCount()
     return tostring(P.DropModel(p, dropEnv()).wanted)
 end
 
-local D = { flat = {}, left = {}, model = P.DropModel(nil) }
+local D = { flat = {}, left = {}, model = P.DropModel(nil), cards = {} }
 
 local function dropSub(it)
     local parts = {}
@@ -720,6 +813,9 @@ local function renderDropRow(b, i)
     local it = D.flat[i]
     if it.kind == "head" then
         b:Set({ header = it.label, headerColor = TH().C.text, gain = string.format("%d/%d", it.have, it.total) })
+    elseif it.kind == "jump" then
+        b:Set({ header = it.label .. "  |cff9aa0ad-> open in Dungeons|r", gain = string.format("%d/%d", it.have, it.total),
+            onClick = function() if ns.Where and ns.Where.OpenInstance then ns.Where.OpenInstance(it.label) end end })
     elseif it.kind == "boss" then
         local bo = it.boss
         b:Set({ header = bo.name, gain = string.format("%d/%d", bo.have, bo.total),
@@ -771,6 +867,48 @@ local function leftRow(p)
     return b
 end
 
+-- "All": the cards (Where.lua's plan card = the journal card + "+ Plan"); a selection: the item list
+local function dropCards()
+    local Wh, JV, J, Wy, GD = ns.Where, ns.JournalView, ns.Journal, ns.Way, ns.GD
+    for _, c in ipairs(D.cards) do c:Hide() end
+    if not (Wh and Wh.NewPlanCard and JV) then return 0 end
+    local list = P.DropCards(D.model, ns.Delta)
+    if ui().hideOwned then local keep = {}; for _, c in ipairs(list) do if c.have < c.total then keep[#keep + 1] = c end end; list = keep end
+    local W0 = math.max(240, JV.Width(D.cardsSF, 340))
+    local cols = Wh.Cols(W0, 230)
+    local cw = math.floor((W0 - (cols - 1) * 6) / cols)
+    local ch = math.max(84, math.min(100, math.floor(cw * 0.34)))
+    local insts = GD and GD.Installed and GD.Installed() and GD.Data() and GD.Instances(GD.Data(), GD.Faction()) or {}
+    for i, c in ipairs(list) do
+        local o = D.cards[i] or Wh.NewPlanCard(D.cardsChild)
+        D.cards[i] = o
+        o:ClearAllPoints(); o:SetSize(cw, ch); o:SetPoint("TOPLEFT", ((i - 1) % cols) * (cw + 6), -math.floor((i - 1) / cols) * (ch + 6))
+        local zone = c.kind == "zone" and c.name or (type(c.key) == "string" and c.key:match("^z:(.+)$"))
+        local d = { key = tostring(c.key), name = c.name, lv = "", kind = "loot", ctaNext = string.format("%d/%d owned", c.have, c.total),
+            extra = c.gain > 0 and (string.format("+%.1f EP", c.gain) .. (c.exp > 0.05 and string.format("  ~%.1f exp.", c.exp) or "")) or nil,
+            tiles = zone and J and Wy and J.MapTiles(Wy.MapByName(zone)) or nil, artKey = c.kind == "instance" and c.name or "Kalimdor" }
+        if c.best then
+            local n, _, _, icon = getItem(c.best.id)
+            d.note = (icon and ("|T" .. icon .. ":14|t ") or "") .. (n or ("item " .. c.best.id)) .. string.format("  |cff4cc26a+%.1f EP|r", c.best.gain)
+        end
+        d.tip = { c.name, string.format("%d of %d wanted items owned", c.have, c.total), c.gain > 0 and string.format("%.1f EP to gain from the ones you lack", c.gain) or nil,
+            c.kind == "instance" and "Click: open it in Dungeons & Raids" or "Click: its item list" }
+        if c.kind == "instance" then
+            d.onClick = function() Wh.OpenInstance(c.name) end
+            local inst
+            for _, x in ipairs(insts) do local k = J.NameKeys(x.n); local w = J.NameKeys(c.name)[1]; if not inst and (k[1] == w or k[2] == w) then inst = x end end
+            if inst and Wy then d.addPlan = function() Wy.PlanStart(c.name .. " quests", Wy.PlanDungeon(inst)) end; d.planTip = "Add to plan: every quest of " .. c.name .. " still to do, then the entrance and the turn-ins" end
+        else
+            d.onClick = function() D.sel, D.selBoss = c.key, nil; D.list.scrollTo(0); P.DropRefresh() end
+            if zone and Wy then d.addPlan = function() Wy.PlanStart("Travel to " .. zone, Wy.PlanZone(zone)) end; d.planTip = "Add to plan: the way to " .. zone end
+        end
+        if not (JV.Try and JV.Try("Drop card", Wh.BindPlanCard, o, d)) then o:Show() end
+        o:Show()
+    end
+    D.cardsChild:SetSize(W0, math.max(1, math.ceil(#list / cols) * (ch + 6)))
+    return #list
+end
+
 function P.DropRender()
     if not D.body then return end
     local p = plan()
@@ -778,11 +916,17 @@ function P.DropRender()
     D.empty:Hide(); D.emptyBtn:Hide(); D.body:Show()
     rendering = true
     D.zoneList.update(#D.left)
-    D.list.update(#D.flat)
+    local all = D.sel == nil and D.cardsSF ~= nil
+    D.list.show(not all)
+    if D.cardsSF then D.cardsSF:SetShown(all) end
+    local n = 0
+    if D.dtBar then D.dtBar:SetShown(all) end
+    if all then n = (ns.DropTable and D.canvas) and ns.DropTable.Render(D) or dropCards() else D.list.update(#D.flat); n = #D.flat end -- All: the table (DropTable.lua)
     rendering = false
-    if #D.flat == 0 then D.none:Show() else D.none:Hide() end
+    if n == 0 then D.none:Show() else D.none:Hide() end
     D.cbHide:SetChecked(ui().hideOwned and true or false)
 end
+P.DropRender = TH().Serial(P.DropRender) -- same guard as Where next: one render at a time
 
 function P.DropRefresh()
     if not D.body then return end
@@ -792,16 +936,18 @@ function P.DropRefresh()
 end
 
 -- links for the selected boss' unowned items (selected header, else the first boss shown); without bosses: the items shown
+-- links for every unowned wanted item: the instances' (now in Dungeons & Raids) first, then the shown sources (chat cuts at 255 chars)
 local function wishLinks()
-    local key = D.selBoss or (D.firstBoss and D.firstBoss.key)
-    local out = {}
-    for _, r in ipairs(D.flat) do
-        local it = r.kind == "item" and r.item
-        if it and not it.owned and (not key or (r.boss and r.boss.key == key)) then
+    local out, seen = {}, {}
+    local function add(it)
+        if it and not it.owned and not seen[it.id] then
+            seen[it.id] = true
             local n, link = getItem(it.id)
             out[#out + 1] = link or ("[" .. (n or ("item:" .. it.id)) .. "]")
         end
     end
+    for _, z in ipairs(D.model.instances or {}) do for _, b in ipairs(z.bosses) do for _, it in ipairs(b.items) do add(it) end end end
+    for _, r in ipairs(D.flat) do if r.kind == "item" then add(r.item) end end
     return out
 end
 
@@ -818,6 +964,13 @@ local function buildDrop(pane)
     D.zoneList = newList(left, "TorporSimDropZoneScroll", 12, LEFTH, leftRow, renderLeft, 0, 0, LEFTW).fill(22, 32)
     D.list = newList(right, "TorporSimDropScroll", 8, ROWH, function(p) return P.Row(p) end, renderDropRow, 0, 0, 340).fill(22, 32)
     D.none = TH().Text(right, L["No drops in the plan"], TH().C.muted, true); D.none:SetPoint("TOPLEFT", 8, -20)
+    local okS, csf = pcall(CreateFrame, "ScrollFrame", "TorporSimDropCards", right, "UIPanelScrollFrameTemplate")
+    if not okS then csf = CreateFrame("ScrollFrame", nil, right) end
+    csf:SetPoint("TOPLEFT", 0, 0); csf:SetPoint("BOTTOMRIGHT", -22, 32)
+    D.cardsSF, D.cards = csf, {}
+    D.cardsChild = CreateFrame("Frame", nil, csf); D.cardsChild:SetSize(340, 1); csf:SetScrollChild(D.cardsChild)
+    if ns.DropTable and ns.JournalView and ns.JournalView.Canvas then ns.DropTable.Attach(D, right) end -- the Dungeons-style table + its top bar
+    if pane.HookScript then pane:HookScript("OnSizeChanged", function() if pane:IsShown() then P.DropRender() end end) end
     -- bottom bar: Hide owned on the left, the two actions on the right
     D.cbHide = checkbox(body, L["Hide owned"], 0, 0, function(v) uiw().hideOwned = v; D.list.scrollTo(0); P.DropRefresh() end)
     D.cbHide:ClearAllPoints(); D.cbHide:SetPoint("BOTTOMLEFT", 0, 2)
@@ -831,7 +984,7 @@ local function buildDrop(pane)
         if _G.ChatFrame_OpenChat then _G.ChatFrame_OpenChat(P.WishText(wishLinks())) end
     end)
     share:SetPoint("RIGHT", copy, "LEFT", -6, 0)
-    share.tip = L["Post the selected boss' items you still want in chat"]
+    share.tip = L["Post the items you still want in chat"]
 end
 
 ---------------------------------------------------------------- refresh plumbing + events
@@ -863,6 +1016,9 @@ if _G.CreateFrame then
     ev = _G.CreateFrame("Frame")
     ev:RegisterEvent("PLAYER_ENTERING_WORLD"); ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
     ev:SetScript("OnEvent", (ns.Guard or function(_, f) return f end)("Panels.OnEvent", onEvent))
+    local bus = _G.CreateFrame("Frame") -- the item-loaded bus listens always (the views it redraws check that they are shown)
+    for _, e in ipairs({ "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT" }) do pcall(bus.RegisterEvent, bus, e) end
+    bus:SetScript("OnEvent", function(_, _, id, ok) if ok ~= false then P.ItemLoaded(id) end end)
 end
 
 local U = UIobj()

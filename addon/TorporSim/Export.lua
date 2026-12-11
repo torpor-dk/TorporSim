@@ -74,6 +74,45 @@ function ns.RealmType(name)
     for _, t in ipairs(REALM_TYPES) do if s:find(t[1], 1, true) then return t[2] end end
 end
 
+-- One name form for comparing characters: "First Surname". Forever's UnitName(unit) returns first name, surname (Syndicator reads it
+-- the same way); senders and the roster say "First Surname" or "First Surname-PvP" (the ruleset, Forever's realm). A "-<realm>" tail
+-- (a ruleset or this realm's name) is dropped; any other "-X" after a lone first name is the surname (first names have no "-").
+local function realmish(s)
+    if ns.RealmType(s) then return true end
+    for _, f in ipairs({ _G.GetRealmName, _G.GetNormalizedRealmName }) do
+        local ok, r = pcall(f or error)
+        if ok and type(r) == "string" and r ~= "" and r:lower():gsub("[%s%-']", "") == s:lower():gsub("[%s%-']", "") then return true end
+    end
+end
+function ns.FullName(n, surname)
+    if type(n) ~= "string" then return nil end
+    n = n:gsub("^%s+", ""):gsub("%s+$", "")
+    local rp = n:match("^(.-)%-[Rr][Pp]%-[Pp][Vv][EePp]$")
+    if rp and rp ~= "" then n = rp end
+    local head, tail = n:match("^(.-)%-([^%- ]+)$")
+    if tail and head ~= "" then
+        if realmish(tail) then n = head
+        elseif not head:find(" ", 1, true) then n = head .. " " .. tail end
+    end
+    if type(surname) == "string" and surname ~= "" and not n:find(" ", 1, true) then n = n .. " " .. surname end
+    return n ~= "" and n or nil
+end
+-- UnitName(unit) -> "First Surname" (or "First")
+function ns.UnitFullName(unit)
+    local ok, n, s = pcall(_G.UnitName or error, unit)
+    return ok and ns.FullName(n, s) or nil
+end
+function ns.NameKey(n) local f = ns.FullName(n); return f and f:lower() or nil end
+-- same character: equal keys, or one side has no surname and the first names match
+function ns.SameName(a, b)
+    a, b = ns.NameKey(a), ns.NameKey(b)
+    if not a or not b then return false end
+    if a == b then return true end
+    local fa, fb = a:match("^%S+"), b:match("^%S+")
+    return fa == fb and (fa == a or fb == b)
+end
+function ns.IsMe(n) return ns.SameName(n, ns.UnitFullName("player")) end
+
 local REGIONS = { "us", "kr", "eu", "tw", "cn" } -- GetCurrentRegion() ids
 function ns.Region()
     local n = try(GetCurrentRegionName)
@@ -108,9 +147,9 @@ local function collect_gear(unit, withSlot)
 end
 ns.CollectGear = collect_gear
 
--- Equippable items in containers `from..to` (0..4 bags, -1 and 5..10 bank): {id, enchant, random_suffix, count, loc}, one entry per
+-- Equippable items in the containers `bags` (ns.BagIDs() or ns.BankBagIDs()): {id, enchant, random_suffix, count, loc}, one entry per
 -- id+enchant+suffix. Items the class can never wear are left out (ns.Level.CanEverUse, when the item table knows the item).
-function ns.ScanContainers(from, to, loc, list)
+function ns.ScanContainers(bags, loc, list)
     local items = list or {}
     local C = _G.C_Container
     local slots = (C and C.GetContainerNumSlots) or _G.GetContainerNumSlots
@@ -119,9 +158,6 @@ function ns.ScanContainers(from, to, loc, list)
     if not slots or not link_for or not equip then return items end
     local seen = {}
     for _, it in ipairs(items) do seen[it.id .. ":" .. (it.enchant or 0) .. ":" .. (it.random_suffix or 0) .. ":" .. it.loc] = it end
-    local bags = {}
-    if from == -1 then bags[1] = -1; from = (NUM_BAG_SLOTS or 4) + 1 end
-    for b = from, to do bags[#bags + 1] = b end
     for _, bag in ipairs(bags) do
         for slot = 1, (try(slots, bag) or 0) do
             local link = try(link_for, bag, slot)
@@ -141,7 +177,7 @@ function ns.ScanContainers(from, to, loc, list)
 end
 
 local function collect_bags()
-    local items = ns.ScanContainers(0, NUM_BAG_SLOTS or 4, "bag")
+    local items = ns.ScanContainers(ns.BagIDs(), "bag")
     local db = type(TorporSimDB) == "table" and TorporSimDB.bank
     local me = (try(UnitName, "player") or "?") .. "-" .. (try(GetRealmName) or "?")
     local bank = type(db) == "table" and type(db[me]) == "table" and db[me].items
@@ -368,5 +404,11 @@ function ns.BuildExport(opts)
         if item then item.count, item.loc = 1, "link"; list[#list + 1] = item end
     end
     data.bags = list
+    -- Personal.lua, consent "personal": off -> {off = T} (the site forgets what it had up to T; false without Personal.lua);
+    -- on but failed -> absent (the site keeps the last one)
+    if ns.Consent and ns.Consent.Get("personal") then data.personal = ns.Personal and safe(ns.Personal.Export, nil)
+    else data.personal = ns.Personal and safe(ns.Personal.Off, false) or false end
+    -- Rolls.lua, consent "wants": the items you want with your gain (guildmates' loot advice); withdrawn -> {off = T}; never asked -> none
+    if ns.Rolls and ns.Rolls.WantsBlock then data.wants = safe(ns.Rolls.WantsBlock, nil) end
     return ns.Json.encode(data)
 end

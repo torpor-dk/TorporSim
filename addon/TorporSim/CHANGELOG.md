@@ -1,5 +1,63 @@
 # TorporSim changelog
 
+## 4.19.0 (2026-12-11)
+Update TorporSync to 0.3.0 together with this version. Anything that shares data with the guild is off until you say yes in the popup or in Settings. Saying no later stops it; for prices, farm loot, your trail, wanted items and your personal view it also deletes what you shared (run podiums and replays go with "Delete my data" on the site). Prices are kept per site login: with two WoW accounts on one computer, saying no deletes them only when the other account does not say yes.
+
+**Market and auction house**
+- Market pages: Sell (quick scan of bags and bank, what you'd earn, List / List Next), Stats (one item's long price history), Ledger (gold in and out, sales, buys, profit), Cheap upgrades, and a Browse view with category tiles.
+- Price history kept forever: every scan for 14 days, a daily summary for 90 days, then one point a week, and one a month after a year (so your saved data stays small).
+- Guild prices: if you share your scans, your guildmates' prices fill in where you haven't scanned, and the guild's price history comes back to you.
+- Warnings before you sell below the vendor price.
+
+**Crafting and gold**
+- Crafts: My Crafts, All Recipes, Recipes to Learn, Shuffles and Disenchant, with realistic sell prices.
+- Level Up for professions: the next skill point and the road to 300.
+- Farm: the guild site's gold farms in game, with your own loot per mob, and guild-measured loot if you share yours.
+- John's page: a to-do list, gold goals, and your bags and bank across characters.
+
+**Guild orders**
+- See the guild's open orders, say "I'll make it", and order from the guild straight from Crafts or the shopping list, with your price. Mark sent, mark done, cancel, and Cash on Delivery mail help.
+
+**Gear and dungeons**
+- Gear tab: paper doll planner, gear sets, item sets, reputation, characters and special quests.
+- Dungeons and raids table with what you want from each.
+- Loot rolls: John says Need, Greed, Disenchant or Pass, and tells you when a guildmate wants the item (if they share their wants).
+- Raid podiums and fight replays of guild runs (only with "share my guild runs' podium").
+
+**Other**
+- Flight timer on flight paths.
+- Map trail upload is opt-in ("Upload my trail" in Settings).
+- Me page: your own bags, gold and plans on the guild site, visible only to you (opt-in).
+
+**TorporSync 0.3.0**
+- Uploads your map trail and its events (only with "Upload my trail"; unticking deletes them on the server), journey, runs and positions, and brings site updates (market, activity) into the game.
+- Keeps 24 updates instead of 16.
+- Carries guild orders both ways, your own shopping and sell lists, shared AH prices and ladders, farm loot, wanted items and run podiums (each only with its yes), and writes the guild price history for the addon.
+- With an older TorporSim everything keeps working; the new parts stay quiet.
+- A save file read while the game is still writing it no longer makes TorporSync upload your trail again.
+
+## 4.18.0 (2026-12-08, guild download only)
+
+**Your play**
+- Records your own fight DPS; /tsim dps. The session panel compares it with the site's sim once you import a plan exported after a Simulate run (the plan now carries the sim DPS), and the guild site shows your real fights next to the sim result.
+- Map replay: TorporSim records where you go (with deaths, boss kills, level-ups, your PvP kills and who killed you; a dungeon visit is one marker at its entrance), and the guild site replays it on the map. Uploading is opt-in: tick "Upload my trail" in Settings (off by default). Only you see it unless you share the positions; the events are never shared. Unticking deletes the uploaded trail from the server at TorporSync's next sync; trails uploaded by test builds are deleted too unless you tick the box. /tsim trail.
+- Journey: your quests, levels and milestones in one history; imports your ForeverJournal history if you have it.
+- Route pins: John can give you up to 30 numbered stops, drawn as a route with an arrow that moves on as you reach each one. /tsim route.
+
+**Dungeons**
+- Dungeon timer with par times, medals and splits; after a run a run card with MVP podium, records, trophies and fun awards.
+- Loot browser (search, usable only, favourites, upgrade marker) and a "Before you go" check before a dungeon.
+
+**Market, auction house and crafting**
+- Price charts and trends, a market page, and an auction house dock: post, cancel scan, deals, shopping list and your ledger.
+- Crafting: profit per craft, a craft queue and skill-up planning.
+
+**Guild**
+- Calls to arms, a group finder shared with the site, a guild activity feed and the level ladder.
+- Guild positions on the world and dungeon maps (only if you allow sharing).
+- /tsim bug shows the addon's recent errors, to paste when you report a problem.
+- New art throughout: window, page icons, toasts, awards, markers and buttons.
+
 ## 4.17.0 (2026-12-07)
 - John's answers show up in game sooner: with TorporSync 0.2.0 the addon checks for the answer more often (after 2, 4, 7, 11, 16, 23, 33, 50 and 75 seconds instead of 3, 12, 30 and 75). Update both, then restart WoW once. With an older TorporSync everything keeps working at the old pace.
 - TorporSync 0.2.0 also fixes a loop that could use a whole CPU core while it ran.

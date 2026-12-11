@@ -35,7 +35,7 @@ local function setup(opts)
     _G.TorporSimDB = {
         chars = {
             ["Alt-EU PvP"] = { name = "Alt", realm = "EU PvP", class = "mage", level = 30, charJson = '{"name":"Alt","realm":"EU PvP","class":"mage","level":30}',
-                runs = { { zone = 1, name = "Deadmines", secs = 900, dead = 6, total = 6 } } },
+                cards = { { zone = 1, name = "Deadmines", secs = 900, dead = 6, total = 6 } } },
             ["Old-EU PvP"] = { name = "Old", realm = "EU PvP", class = "rogue", level = 12 }, -- never logged out since 4.6.0: no cache
         },
         ah = {
@@ -90,7 +90,7 @@ end
 function T.test_logout_caches_this_character_for_the_others()
     local G = setup()
     local e = G.ns.Chars.Cache()
-    assert(e.charJson:find('"name":"Maltahl"', 1, true) and e.runs[1].name == "Stockades" and e.run.t0 == AT - 600)
+    assert(e.charJson:find('"name":"Maltahl"', 1, true) and e.cards[1].name == "Stockades" and e.run.t0 == AT - 600)
 end
 
 function T.test_split_under_the_server_cap()
@@ -112,7 +112,7 @@ function T.test_split_under_the_server_cap()
 end
 
 ---------------------------------------------------------------- the server's decoder
-local server = os.getenv("AGGRO_GUILD") or (Mock.addon_dir .. "/../../../aggro-guild")
+local server = Mock.aggro_dir()
 function T.test_server_decoder_reads_all()
     local dec = server .. "/server/providers/addon.js"
     if not io.open(dec) then print("skip: no aggro-guild decoder at " .. dec) return end

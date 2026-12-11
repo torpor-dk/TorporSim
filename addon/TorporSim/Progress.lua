@@ -1,4 +1,4 @@
--- TorporSim: character progress, exported in TSIM-CHAR1 as `progress: { done, log, reps, xp, bind, money, skills, spells, trainer, lockouts, kills, loot, xpZones, res, items, achievements, stats }` (Export.lua).
+-- TorporSim: character progress, exported in TSIM-CHAR1 as `progress: { done, log, reps, xp, bind, money, skills, spells, trainer, lockouts, kills, loot, xpZones, res, items, achievements, stats, fights }` (Export.lua).
 -- done = completed quest ids as ascending ranges "1-3,7"; log = quest log entries with objectives; reps = faction standings;
 -- skills = weapon skills only. Every client call is under pcall: a missing API loses only its own field. Lua 5.1 only.
 local _, ns = ...
@@ -56,22 +56,22 @@ local function done_quests()
 end
 
 local function quest_log()
-    local n = call("GetNumQuestLogEntries")
-    if not tonumber(n) then return nil end
+    local CP = ns.Compat
+    local n = CP.NumQuestLogEntries()
+    if not n then return nil end
     local log = {}
     for i = 1, n do
-        local _, _, _, header, _, _, _, id = call("GetQuestLogTitle", i)
+        local _, _, header, id = CP.QuestLogEntry(i)
         id = tonumber(id)
         if not header and id and id > 0 then
             local obj = {}
-            for k = 1, 20 do
-                local text, _, fin = call("GetQuestLogLeaderBoard", k, i)
-                if type(text) ~= "string" then break end
-                local name, have, need = text:match("^(.-):%s*(%d+)%s*/%s*(%d+)%s*$")
+            for _, o in ipairs(CP.QuestObjectives(i, id)) do
+                local name, have, need = o.text:match("^(.-):%s*(%d+)%s*/%s*(%d+)%s*$")
+                if not name then have, need, name = o.text:match("^(%d+)%s*/%s*(%d+)%s+(.-)$") end -- retail text: "3/10 Boar Meat"
                 if name then
-                    obj[#obj + 1] = { text = name, have = tonumber(have), need = tonumber(need), done = fin and true or false }
+                    obj[#obj + 1] = { text = name, have = tonumber(have), need = tonumber(need), done = o.done }
                 else
-                    obj[#obj + 1] = { text = text, have = fin and 1 or 0, need = 1, done = fin and true or false }
+                    obj[#obj + 1] = { text = o.text, have = o.have or (o.done and 1 or 0), need = o.need or 1, done = o.done }
                 end
             end
             log[#log + 1] = { id = id, obj = obj }
@@ -81,11 +81,11 @@ local function quest_log()
 end
 
 local function reps()
-    local n = num(call("GetNumFactions"))
+    local n = ns.Compat.NumFactions()
     if not n then return nil end
     local out = {}
     for i = 1, n do
-        local name, _, standing, bmin, bmax, val, _, _, header, _, hasRep, _, _, id = call("GetFactionInfo", i)
+        local name, _, standing, bmin, bmax, val, _, _, header, _, hasRep, _, _, id = ns.Compat.FactionInfo(i)
         if name and (not header or hasRep) and tonumber(standing) then
             out[#out + 1] = {
                 id = tonumber(id) or 0, name = name,
@@ -120,14 +120,34 @@ local function tail(list, cap)
     return out
 end
 
+-- C_SpellBook on retail-style clients (Forever), GetSpellTabInfo/GetSpellName on classic ones
+local function spellTab(t)
+    local SB = _G.C_SpellBook
+    if type(SB) == "table" and SB.GetSpellBookSkillLineInfo then
+        local ok, i = pcall(SB.GetSpellBookSkillLineInfo, t)
+        if ok and type(i) == "table" then return nil, nil, i.itemIndexOffset, i.numSpellBookItems end
+        return
+    end
+    return call("GetSpellTabInfo", t)
+end
+local function spellName(i)
+    local SB = _G.C_SpellBook
+    if type(SB) == "table" and SB.GetSpellBookItemName then
+        local ok, name, sub = pcall(SB.GetSpellBookItemName, i, (_G.Enum and _G.Enum.SpellBookSpellBank and _G.Enum.SpellBookSpellBank.Player) or 0)
+        if ok then return name, sub end
+        return
+    end
+    return call("GetSpellName", i, "spell")
+end
 local function spells()
-    local tabs = num(call("GetNumSpellTabs"))
+    local SB = _G.C_SpellBook
+    local tabs = num(call("GetNumSpellTabs")) or (type(SB) == "table" and SB.GetNumSpellBookSkillLines and num(select(2, pcall(SB.GetNumSpellBookSkillLines))))
     if not tabs then return nil end
     local best, order = {}, {}
     for t = 1, tabs do
-        local _, _, off, cnt = call("GetSpellTabInfo", t)
+        local _, _, off, cnt = spellTab(t)
         for i = (off or 0) + 1, (off or 0) + (cnt or 0) do
-            local name, rank = call("GetSpellName", i, "spell")
+            local name, rank = spellName(i)
             if name then
                 local r = tonumber(tostring(rank or ""):match("(%d+)")) or 0
                 if not best[name] then best[name] = r; order[#order + 1] = name
@@ -174,13 +194,13 @@ local function items(bank)
         end
         r.count = r.count + count
     end
-    for bag = 0, 4 do
-        for slot = 1, num(call("GetContainerNumSlots", bag)) or 0 do
-            local link = call("GetContainerItemLink", bag, slot)
+    for _, bag in ipairs(ns.BagIDs()) do
+        for slot = 1, num(ns.Compat.BagSlots(bag)) or 0 do
+            local link = ns.Compat.BagLink(bag, slot)
             local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
             if id then
-                local _, count = call("GetContainerItemInfo", bag, slot)
-                local nm, _, _, _, _, ty = call("GetItemInfo", id)
+                local count = ns.Compat.BagCount(bag, slot)
+                local nm, _, _, _, _, ty = ns.Compat.ItemInfo(id)
                 add(id, nm or link:match("%[(.-)%]") or "", tonumber(count) or 1, ty == "Consumable", "bag")
             end
         end
@@ -264,6 +284,7 @@ function P.Export()
         local ok, l = pcall(ss.LastSession); if ok then p.lastSession = l end
         local ok2, h = pcall(ss.History); if ok2 then p.sessions = h end
     end
+    if ns.Fights then local ok, f = pcall(ns.Fights.Export); if ok then p.fights = f end end
     if next(p) == nil then return nil end
     return p
 end

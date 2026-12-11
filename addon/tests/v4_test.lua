@@ -34,7 +34,7 @@ local function setup(o)
     _G.UnitLevel = function() return level end
     if o.gear then _G.GetInventoryItemLink = function(_, s) local id = o.gear[s]; return id and ("|Hitem:" .. id .. ":0:0:0:0:0:0:0:60|h[x]|h") end end
     local ns = {}
-    for _, f in ipairs({ "Json", "Theme", "Export", "Track", "Import", "Wanted", "UI", "Panels", "Data" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
+    for _, f in ipairs({ "Compat", "Json", "Theme", "Export", "Track", "Import", "Wanted", "UI", "Panels", "Data" }) do assert(loadfile(Mock.addon_dir .. "/" .. f .. ".lua"))("TorporSim", ns) end
     if o.data then ns.ItemData = o.data end
     if o.sets then ns.ItemSets = o.sets end
     if o.instances then ns.Instances = o.instances end
@@ -102,7 +102,7 @@ end
 function T.test_scale_slash_clamps_and_saves()
     local ns = setup()
     local oldPrint = print; _G.print = function() end
-    ns.UI.Slash("scale 3"); assert(TorporSimDB.ui.scale == 1.4)
+    ns.UI.Slash("scale 3"); assert(TorporSimDB.ui.scale == 1.5)
     ns.UI.Slash("scale 0.85"); assert(TorporSimDB.ui.scale == 0.85)
     _G.print = oldPrint
 end
@@ -147,9 +147,9 @@ function T.test_tracker_lists_bosses_with_upgrades_and_checks_kills()
     assert(run.loot[1].id == 504 and not run.loot[1].up and run.loot[2].up and run.loot[2].who == "You")
     local lines = ns.Tracker.Lines()
     assert(lines[1][1]:find("The Deadmines  2:05  1/2", 1, true), lines[1][1])
-    assert(lines[2][1] == "Loot" and lines[3][1]:find("Bob: ", 1, true), lines[2][1]) -- the loot feed comes first
-    assert(lines[5][1]:find("Rhahk'Zor  2:05", 1, true) and lines[5][2] == 0.5, lines[5][1]) -- killed: grey with time
-    assert(lines[6][1] == "> Edwin VanCleef", lines[6][1])
+    assert(lines[2][1]:find("deaths", 1, true) and lines[3][1] == "Loot" and lines[4][1]:find("Bob: ", 1, true), lines[3][1]) -- the loot feed comes first
+    assert(lines[6][1]:find("[2:05] Rhahk'Zor", 1, true), lines[6][1]) -- killed: grey with time
+    assert(lines[7][1] == "> Edwin VanCleef", lines[7][1])
     -- the frame and its 1 s clock only exist inside; leaving drops the inner events
     assert(ns.Tracker.frame and ns.Tracker.frame.shown)
     _G.GetInstanceInfo = function() return "Elwynn", "none" end
@@ -216,7 +216,7 @@ function T.test_tracker_lists_drops_only_under_next_boss_and_honours_cap()
     for i = 1, 5 do ns.Tracker.OnEvent("CHAT_MSG_LOOT", "Bob receives loot: |cff1eff00|Hitem:" .. (800 + i) .. "::::::::20|h[x]|h|r.") end
     local lines = ns.Tracker.Lines()
     assert(#lines <= 22, #lines)
-    assert(lines[2][1] == "Loot", lines[2][1])
+    assert(lines[3][1] == "Loot", lines[3][1])
     local at, later
     for i, l in ipairs(lines) do
         if l[1] == "> Boss1" then at = i end
@@ -433,7 +433,7 @@ function T.test_bag_burst_is_coalesced_and_flat_scans_candidates_once()
     assert(fired == 1)
     -- bank open: a burst of bag events scans the bank once
     local lvf
-    for _, f in ipairs(frames) do if f.evset.BANKFRAME_OPENED then lvf = f end end
+    for _, f in ipairs(frames) do if f.evset.BANKFRAME_OPENED and not lvf then lvf = f end end -- Level.lua's (Chars.lua also watches the bank)
     local scans = 0
     local orig = ns.ScanContainers
     ns.ScanContainers = function(...) scans = scans + 1; return orig(...) end
@@ -493,8 +493,16 @@ function T.test_raid_inspect_retries_uncached_items_and_keeps_inspect_frame()
     _G.InspectFrame, _G.GetInventoryItemID = nil, nil
 end
 
+-- the static item tables: Data.lua, plus TorporSim_Data/*.lua when they live in the Load-on-Demand addon
+local function dataText()
+    local t = {}
+    for _, p in ipairs({ Mock.addon_dir .. "/Data.lua", Mock.addon_dir .. "/../TorporSim_Data/Items.lua", Mock.addon_dir .. "/../TorporSim_Data/Inst.lua" }) do
+        local f = io.open(p, "rb"); if f then t[#t + 1] = f:read("*a"); f:close() end
+    end
+    return table.concat(t, "\n")
+end
 function T.test_data_has_no_atlasloot_chances()
-    local f = assert(io.open(Mock.addon_dir .. "/Data.lua", "rb")); local s = f:read("*a"); f:close()
+    local s = dataText()
     assert(not s:find("%d%%%)"), "drop chance % in Data.lua")
     assert(not s:find("AtlasLoot", 1, true))
     local ns = setup()
@@ -507,8 +515,8 @@ function T.test_quest_reward_gets_quest_level_from_oneforall()
     local rec = ns.Level.DB("shaman")[2041] -- Tunic of Westfall (ilvl 24, no requirement): The Defias Brotherhood, min 14, level 22
     assert(rec and rec.lvl == 14 and not rec.est, rec and rec.lvl)
     assert(rec.src == "Quest: The Defias Brotherhood (lvl 22)", rec.src)
-    local f = assert(io.open(Mock.addon_dir .. "/Data.lua", "rb")); local s = f:read("*a"); f:close()
-    assert(s:find("Data derived from OneForAll by Smoergi (GPL-3.0-or-later), modified", 1, true))
+    local s = dataText()
+    assert(s:find("Data derived from OneForAll by Smoergi (GPL-3.0-or-later), modified", 1, true), "the OneForAll credit stays with the data")
     local staff = ns.Level.DB("shaman")[3738] -- Brewing Rod: no quest known, "~20" in Data.lua (an estimate)
     assert(staff and staff.est and staff.lvl == 20, staff and staff.lvl)
 end

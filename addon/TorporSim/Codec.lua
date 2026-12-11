@@ -18,7 +18,7 @@ K.BODY_MAX = 220
 K.MAX_FRAME = 255
 
 -- kind -> max chunks accepted for it (also the cap for sending)
-K.MAX_CHUNKS = { H = 1, U = 80, B = 400 }
+K.MAX_CHUNKS = { H = 1, U = 80, B = 400, C = 1, P = 1 }
 
 local function printable(s) return type(s) == "string" and not s:find("[^\32-\126]") end
 K.printable = printable

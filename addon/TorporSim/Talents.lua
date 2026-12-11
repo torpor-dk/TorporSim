@@ -175,9 +175,19 @@ function TL.CellSize(w, h, rows)
     return math.max(12, math.min(44, byW, byH))
 end
 
+-- a build drawn on its own (the guild Talents page): the grid of `str` against your talents `cur`, every cell marked `build`
+-- (rank text = the build's rank), and `levels` (talent name -> "lvl 10-14") as the cell's level note from a levelling order
+function TL.BuildGrid(cur, str, cls, levels)
+    local g = TL.Grid(cur, str, cls or playerClass())
+    for _, tr in ipairs(g or {}) do
+        for _, c in ipairs(tr.cells) do c.build = true; c.note = levels and levels[c.name] end
+    end
+    return g
+end
+
 ---------------------------------------------------------------- tab
 local Th = ns.Theme
-local T = { cells = {}, heads = {}, adv = false }
+local T = { adv = false }
 local TOP, BTN_H, ADV_H = 46, 20, 52 -- grid top offset, Advanced toggle height, opened Advanced height
 TL.TOP, TL.BOTTOM, TL.BOTTOM_ADV = TOP, BTN_H + 6, BTN_H + 6 + ADV_H
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
@@ -195,8 +205,10 @@ local function showTip(self)
     GT:SetOwner(self, "ANCHOR_RIGHT")
     if not (c.spellId and GT.SetSpellByID and pcall(GT.SetSpellByID, GT, c.spellId)) then GT:AddLine(c.name, 1, 1, 1) end
     local C = Th.C
+    if c.build then GT:AddLine(string.format(L["This build: %d/%d"], c.want or 0, c.max), C.gold[1], C.gold[2], C.gold[3]) end
+    if c.note then GT:AddLine(string.format(L["Levelling order: %s"], c.note), C.green[1], C.green[2], C.green[3]) end
     GT:AddLine(string.format(L["Your rank: %d/%d"], c.have, c.max), C.gold[1], C.gold[2], C.gold[3])
-    if c.want then GT:AddLine(string.format(L["Recommended: %d/%d"], c.want, c.max), C.text[1], C.text[2], C.text[3]) end
+    if c.want and not c.build then GT:AddLine(string.format(L["Recommended: %d/%d"], c.want, c.max), C.text[1], C.text[2], C.text[3]) end
     if c.state == "need" then GT:AddLine(string.format(L["Take %d more"], c.want - c.have), C.red[1], C.red[2], C.red[3])
     elseif c.state == "extra" then GT:AddLine(L["Not in the recommended build"], C.muted[1], C.muted[2], C.muted[3]) end
     GT:Show()
@@ -206,6 +218,8 @@ local function newCell(parent)
     local b = _G.CreateFrame("Button", nil, parent, "BackdropTemplate")
     b.glow = Th.Fill(b, { Th.C.red[1], Th.C.red[2], Th.C.red[3], 0.45 }, "BACKGROUND")
     b.glow:SetPoint("TOPLEFT", -3, 3); b.glow:SetPoint("BOTTOMRIGHT", 3, -3)
+    b.mark = Th.Fill(b, { Th.C.gold[1], Th.C.gold[2], Th.C.gold[3], 0.85 }, "BACKGROUND") -- hover highlight from a levelling step
+    b.mark:SetPoint("TOPLEFT", -4, 4); b.mark:SetPoint("BOTTOMRIGHT", 4, -4); b.mark:Hide()
     Th.Backdrop(b, Th.C.panel2, Th.C.border)
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetPoint("TOPLEFT", 2, -2); b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
@@ -221,13 +235,18 @@ local function newCell(parent)
     return b
 end
 
+-- compare style; a `build` cell shows the build's rank and has no glow (missing points: red edge only)
 local function paintCell(b, c)
     local C = Th.C
     b.data = c
     local edge, rc, text = C.border, C.muted, string.format("%d/%d", c.have, c.max)
     local dim = c.have == 0
-    if c.state == "need" then edge, rc, text = C.red, C.red, string.format("%d/%d", c.have, c.want)
-    elseif c.state == "extra" then edge, rc, text, dim = C.muted, C.muted, string.format("%d/%d", c.have, c.want), true
+    if c.build then
+        text, dim = string.format("%d/%d", c.want or 0, c.max), (c.want or 0) == 0
+        if not dim then rc = C.gold end
+    end
+    if c.state == "need" then edge, rc = C.red, (c.build and C.gold or C.red); if not c.build then text = string.format("%d/%d", c.have, c.want) end
+    elseif c.state == "extra" then edge, rc, dim = C.muted, C.muted, true; if not c.build then text = string.format("%d/%d", c.have, c.want) end
     elseif c.state == "ok" then
         if c.have >= c.max then edge, rc = C.green, C.green else edge, rc = C.gold, C.gold end
     end
@@ -235,33 +254,77 @@ local function paintCell(b, c)
     b.icon:SetDesaturated(dim)
     b.icon:SetAlpha((c.state == "none" and 0.4) or (dim and 0.75) or 1)
     Th.SetColor(b.rank, rc); b.rank:SetText(text)
-    if c.state == "need" then b.glow:Show() else b.glow:Hide() end
+    if c.state == "need" and not c.build then b.glow:Show() else b.glow:Hide() end
     if c.state == "extra" then b.strike:Show() else b.strike:Hide() end
 end
 
--- positions the trees and cells for the grid frame's current size (called on resize and refresh)
-local function layout()
-    local g = T.grid
-    if not (g and T.data) then return end
-    local w, h = tonumber(g:GetWidth()) or 0, tonumber(g:GetHeight()) or 0
-    if w <= 0 or h <= 0 then return end
-    local rows = 1
-    for _, tr in ipairs(T.data) do rows = math.max(rows, tr.rows) end
-    local cs = TL.CellSize(w, h, rows)
-    local colW = (w - 2 * TL.GAP) / 3
+-- the three trees of your class on `parent` (Gear > Talents and the guild Talents page). Returns a view: v.grid (the frame to
+-- anchor), v.Set(grid data from TL.Grid / TL.BuildGrid), v.Highlight(talent name or nil), v.Rows() (most rows of a tree).
+-- Every cell exists from the start (no frames created later, e.g. in combat); cells re-lay on resize.
+function TL.NewTrees(parent)
+    local v = { cells = {}, heads = {} }
+    local g = _G.CreateFrame("Frame", nil, parent)
+    v.grid = g
+    local lay = TL.Layout(playerClass()) or {}
     for t = 1, 3 do
-        local cx = (t - 1) * (colW + TL.GAP)
-        local x0 = cx + math.floor((colW - 4 * cs) / 2)
-        local hd = T.heads[t] -- name left, points right, over the whole column (long names need more than 4 small cells)
-        if hd then hd.name:SetPoint("TOPLEFT", g, "TOPLEFT", cx, 0); hd.pts:SetPoint("TOPRIGHT", g, "TOPLEFT", cx + colW, -2) end
-        for i, b in ipairs(T.cells[t] or {}) do
-            local c = b.data
-            if c then
-                b:SetSize(cs - 4, cs - 4)
-                b:SetPoint("TOPLEFT", g, "TOPLEFT", x0 + (c.col - 1) * cs + 2, -(TL.HEAD + (c.row - 1) * cs + 2))
+        v.heads[t] = { name = Th.Heading(g, nil, 12), pts = Th.Text(g, "", Th.C.gold) }
+        v.cells[t] = {}
+        for i = 1, #(lay[t] and lay[t].talents or {}) do v.cells[t][i] = newCell(g) end
+    end
+    function v.Rows()
+        local rows = 1
+        for _, tr in ipairs(lay) do rows = math.max(rows, tr.rows) end
+        return rows
+    end
+    function v.Layout()
+        if not v.data then return end
+        local w, h = tonumber(g:GetWidth()) or 0, tonumber(g:GetHeight()) or 0
+        if w <= 0 or h <= 0 then return end
+        local rows = 1
+        for _, tr in ipairs(v.data) do rows = math.max(rows, tr.rows) end
+        local cs = TL.CellSize(w, h, rows)
+        local colW = (w - 2 * TL.GAP) / 3
+        for t = 1, 3 do
+            local cx = (t - 1) * (colW + TL.GAP)
+            local x0 = cx + math.floor((colW - 4 * cs) / 2)
+            local hd = v.heads[t] -- name left, points right, over the whole column (long names need more than 4 small cells)
+            if hd then hd.name:SetPoint("TOPLEFT", g, "TOPLEFT", cx, 0); hd.pts:SetPoint("TOPRIGHT", g, "TOPLEFT", cx + colW, -2) end
+            for _, b in ipairs(v.cells[t] or {}) do
+                local c = b.data
+                if c then
+                    b:SetSize(cs - 4, cs - 4)
+                    b:SetPoint("TOPLEFT", g, "TOPLEFT", x0 + (c.col - 1) * cs + 2, -(TL.HEAD + (c.row - 1) * cs + 2))
+                end
             end
         end
     end
+    function v.Set(data)
+        v.data = data
+        for t, tr in ipairs(data or {}) do
+            local hd = v.heads[t]
+            if hd then
+                hd.name:SetText(tr.name)
+                local build = tr.cells[1] and tr.cells[1].build
+                if build then hd.pts:SetText(Th.Hex(Th.C.gold, tr.want or 0))
+                else hd.pts:SetText(Th.Hex(Th.C.gold, tr.have) .. (tr.want and Th.Hex(Th.C.muted, " / " .. tr.want) or "")) end
+            end
+            for i, b in ipairs(v.cells[t] or {}) do
+                local c = tr.cells[i]
+                if c then
+                    if not b.iconSet then b.icon:SetTexture(icon(c, t, i)); b.iconSet = true end
+                    paintCell(b, c); b:Show()
+                else b.data = nil; b:Hide() end
+            end
+        end
+        v.Layout()
+    end
+    function v.Highlight(name)
+        for _, list in ipairs(v.cells) do
+            for _, b in ipairs(list) do b.mark:SetShown(name ~= nil and b.data ~= nil and b.data.name == name) end
+        end
+    end
+    g:SetScript("OnSizeChanged", Guard("Talents.OnSizeChanged", v.Layout))
+    return v
 end
 
 local function placeGrid()
@@ -295,24 +358,10 @@ function TL.TabRefresh()
     T.mine:SetText(cur)
     local n = rec and TL.DiffPoints(cur, rec) or 0
     head(cur, rec, from, n)
-    T.data = TL.Grid(cur, rec, playerClass())
-    if T.data then
+    local data = TL.Grid(cur, rec, playerClass())
+    if data then
         T.list:Hide(); T.grid:Show()
-        for t, tr in ipairs(T.data) do
-            local hd = T.heads[t]
-            if hd then
-                hd.name:SetText(tr.name)
-                hd.pts:SetText(Th.Hex(Th.C.gold, tr.have) .. (tr.want and Th.Hex(Th.C.muted, " / " .. tr.want) or ""))
-            end
-            for i, b in ipairs(T.cells[t] or {}) do
-                local c = tr.cells[i]
-                if c then
-                    if not b.iconSet then b.icon:SetTexture(icon(c, t, i)); b.iconSet = true end
-                    paintCell(b, c); b:Show()
-                else b.data = nil; b:Hide() end
-            end
-        end
-        layout()
+        T.view.Set(data)
     else -- no layout data for the class: the plain list of differing talents
         T.grid:Hide(); T.list:Show()
         local lines, tn = {}, trees()
@@ -329,16 +378,9 @@ local function build(pane)
     T.head = Th.Heading(pane, nil, 13); T.head:SetPoint("TOPLEFT", 0, -2); T.head:SetPoint("RIGHT", 0, 0)
     T.sub = Th.Text(pane, "", Th.C.muted); T.sub:SetPoint("TOPLEFT", 0, -22); T.sub:SetPoint("RIGHT", 0, 0)
     if T.sub.SetWordWrap then T.sub:SetWordWrap(true) end
-    T.grid = _G.CreateFrame("Frame", nil, pane)
+    T.view = TL.NewTrees(pane)
+    T.grid = T.view.grid
     T.list = Th.Text(pane, ""); T.list:SetJustifyV("TOP")
-    -- every cell exists from the start (no frames created later, e.g. in combat)
-    local lay = TL.Layout(playerClass()) or {}
-    for t = 1, 3 do
-        T.heads[t] = { name = Th.Heading(T.grid, nil, 12), pts = Th.Text(T.grid, "", Th.C.gold) }
-        T.cells[t] = {}
-        for i = 1, #(lay[t] and lay[t].talents or {}) do T.cells[t][i] = newCell(T.grid) end
-    end
-    T.grid:SetScript("OnSizeChanged", Guard("Talents.OnSizeChanged", layout))
 
     -- Advanced: the raw strings, collapsed by default
     local adv = _G.CreateFrame("Frame", nil, pane)
@@ -366,7 +408,7 @@ local function build(pane)
         T.adv = not T.adv
         if T.adv then adv:Show() else adv:Hide() end
         placeGrid()
-        layout()
+        T.view.Layout()
     end, false, BTN_H)
     tog:SetPoint("BOTTOMLEFT", 0, 0)
     tog.tip = L["Show your talent string to copy, and a box to paste a recommended one"]

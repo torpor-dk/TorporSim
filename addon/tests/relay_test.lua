@@ -41,7 +41,7 @@ function T.test_key_arrives_in_site_string_and_asks_once()
     eq(ns.Relay.Key(), "k9z9z9z9"); eq(#F.popups, 1, "asked once")
     -- a No stays a No across new keys
     local ns2 = F.setup()
-    ns2.UnpackString(site_string(ns2, signedRk(ns2)), { "TSIM-ORDER1" }, 65536); F.popups[1].dlg.OnCancel()
+    ns2.UnpackString(site_string(ns2, signedRk(ns2)), { "TSIM-ORDER1" }, 65536); F.popups[1].dlg.OnCancel(nil, nil, "clicked")
     ns2.UnpackString(site_string(ns2, signedRk(ns2, "k8y8y8y8")), { "TSIM-ORDER1" }, 65536)
     eq(#F.popups, 1); assert(not ns2.Consent.Get("relay"))
 end
